@@ -7,7 +7,9 @@ import { buildCircuitEnv } from './circuitenv';
 import { buildEnvMap } from './graphics';
 import { Weather } from './weather';
 import { qualityFor } from './quality';
-import { makeF1 } from './f1model';
+import { makeF1, setLod } from './f1model';
+import {prismFarCar} from './prism-performance';
+import {prismReduceMotion} from './prism-comfort';
 import { onProgress } from './loading';
 import { loadMultiplayerTrack } from './multiplayer-track-loader';
 import { disposeMultiplayerObjects, disposeMultiplayerScene } from './multiplayer-scene-resources';
@@ -52,6 +54,9 @@ export class MultiplayerScene {
   get scene() { return this.mapScene?.scene ?? this.emptyScene; }
   readonly camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, .5, 5000);
   readonly renderer: THREE.WebGLRenderer;
+  readonly orbitReplayDiagnostics={initializations:0,frames:0};
+  private replayRoom:RoomSnapshot|null=null;private replayAt=-Infinity;private replayTarget='';
+  replayInvalidate:(()=>void)|null=null;
   replayPhotoFrame:(()=>void)|null=null;
   replayPhotoSubject(){const visual=this.cars.get(this.watchingId??''),root=visual?.model.root;return root?{x:root.position.x,y:root.position.y,z:root.position.z,h:root.rotation.y}:{x:this.car.x,y:surfaceY(this.track,this.car.pos.i,this.car.pos.lat),z:this.car.z,h:this.car.h};}
   get world() { return this.mapScene?.world ?? null; }
@@ -79,6 +84,8 @@ export class MultiplayerScene {
   private renderScale=1;
   /** CPU time submitting the current draw; null when frame() did not render. */
   lastRenderCpuMs:number|null=null;
+  private lodTransitions=0;
+  get prismPerformance(){return{lodTransitions:this.lodTransitions,cars:this.cars.size,farCars:[...this.cars.values()].filter(v=>v.model.root.userData.far===true).length};}
   get performanceContext(){return{quality:this.qualityLevel,effectiveScale:this.renderer.getPixelRatio()/Math.min(devicePixelRatio,this.qualityLevel==='economy'?.85:1.5),streamLoaded:this.mapScene?.stream?.stream.loaded??0,streamPending:this.mapScene?.stream?.stream.pending??0};}
   setRenderScale(value:number){
     const next=Number.isFinite(value)?Math.max(.65,Math.min(1,value)):1;
@@ -124,7 +131,7 @@ export class MultiplayerScene {
   private resize = () => {
     this.camera.aspect = innerWidth / innerHeight;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(innerWidth, innerHeight);
+    this.renderer.setSize(innerWidth, innerHeight);this.replayInvalidate?.();
   };
   private handleContextLost = (event: Event) => {
     event.preventDefault(); this.contextLost = true; this.prepared = false;
@@ -240,6 +247,7 @@ export class MultiplayerScene {
   }
 
   private resetPrediction() {
+    this.replayRoom=null;this.replayAt=-Infinity;this.replayTarget='';
     this.weatherKey='';
     this.network.reset(); this.visualTargets.clear();
     this.room = null; this.selfId = null; this.matchId = null;
@@ -367,10 +375,18 @@ export class MultiplayerScene {
   /** Replay owns a separate scene: exact poses, no prediction, collisions or transport. */
   presentReplay(room: RoomSnapshot, targetId: string, dt: number) {
     if(!this.matchesMap(room)||room.players.some(p=>p.car.pos.i<0||p.car.pos.i>=this.track.N))return false;
-    this.accept(room,'replay-viewer',room.serverTime);
+    if(this.replayRoom!==room){
+      this.accept(room,'replay-viewer',room.serverTime);this.replayRoom=room;this.orbitReplayDiagnostics.initializations++;
+      this.predictedPeers.clear();this.visualTargets.clear();this.collisionVisualUntil.clear();
+      for(const[id,visual]of this.cars){const player=room.players.find(p=>p.id===id);visual.samples=player?[{at:room.serverTime,car:player.car}]:[];}
+    }else{
+      if(room.serverTime<this.predictionAt)this.cullAt=-Infinity;
+      this.room=room;this.predictionAt=room.serverTime;
+      for(const[id,visual]of this.cars){const player=room.players.find(p=>p.id===id),sample=visual.samples[0];if(player&&sample){sample.at=room.serverTime;sample.car=player.car;}}
+    }
     this.watchingId=room.players.some(p=>p.id===targetId)?targetId:room.players[0]?.id??null;
-    this.predictedPeers.clear();this.visualTargets.clear();this.collisionVisualUntil.clear();
-    for(const[id,visual]of this.cars){const player=room.players.find(p=>p.id===id);visual.samples=player?[{at:room.serverTime,car:player.car}]:[];}
+    const focus=room.players.find(p=>p.id===this.watchingId)?.car;if(focus&&(this.replayTarget!==this.watchingId||Math.abs(room.serverTime-this.replayAt)>500)){this.camH=focus.h;const back=this.closeCamera?4.8:9,up=this.closeCamera?2.2:3.6;this.camera.position.set(focus.x-Math.sin(focus.h)*back,surfaceY(this.track,focus.pos.i,focus.pos.lat)+up,focus.z-Math.cos(focus.h)*back);this.cullAt=-Infinity;}this.replayAt=room.serverTime;this.replayTarget=this.watchingId??'';
+    this.orbitReplayDiagnostics.frames++;
     this.frame(dt,room.serverTime,0,true,false,true,dt);return true;
   }
   private predict(dt: number, steer: number, brake: boolean, now: number) {
@@ -404,7 +420,7 @@ export class MultiplayerScene {
       this.predictionAt += d * 1000; remaining -= d;
     }
   }
-  toggleCamera() { this.closeCamera = !this.closeCamera; }
+  toggleCamera() { this.closeCamera = !this.closeCamera;this.replayInvalidate?.(); }
 
   frame(dt: number, now: number, steer: number, brake: boolean, canDrive: boolean, draw = true, renderDt = dt) {
     this.lastRenderCpuMs=null;
@@ -481,7 +497,7 @@ export class MultiplayerScene {
     const base = surfaceY(this.track, viewCar.pos.i, viewCar.pos.lat);
     const target = new THREE.Vector3(x - fx * back, base + up, z - fz * back);
     this.camera.position.lerp(target, Math.min(1, viewDt * 10)); this.camera.lookAt(x + fx * 6, heightAt(this.track, viewCar.pos.s + 6) + 1, z + fz * 6);
-    this.camera.fov = getVoyagerComfort().fixedFov ? 62 : 62 + Math.min(10, viewCar.v / 9); this.camera.updateProjectionMatrix();
+    this.camera.fov = getVoyagerComfort().fixedFov||prismReduceMotion() ? 62 : 62 + Math.min(10, viewCar.v / 9); this.camera.updateProjectionMatrix();
     const lights = this.room?.phase === 'countdown' && this.room.startAt ? Math.max(1, 5 - Math.ceil((this.room.startAt - now) / 600)) : 0;
     map.world.setStartLights(lights);
     map.world.sky.position.copy(this.camera.position);
@@ -496,6 +512,13 @@ export class MultiplayerScene {
       if (now - this.cullAt > 400) { this.cullAt = now; const radius = this.qualityLevel === 'economy' ? 350 : 500; map.stream.cull(x, z, radius); map.stream.stream.update(x, z, radius); }
     }
     if(this.replayPhotoFrame){this.replayPhotoFrame();map.world.sky.position.copy(this.camera.position);map.world.mountains.position.y=-this.camera.position.y;}
+    // Resolve after the final follow/photo camera transform. Focus cars always keep full detail.
+    for(const[id,visual]of this.cars){
+      const wasFar=visual.model.root.userData.far===true;
+      const far=prismFarCar(wasFar,visual.model.root.position.distanceToSquared(this.camera.position),id===this.selfId||id===this.watchingId);
+      if(wasFar!==far)this.lodTransitions++;
+      setLod(visual.model,far);
+    }
     const renderStarted=performance.now();
     this.renderer.render(this.scene, this.camera);
     this.lastRenderCpuMs=performance.now()-renderStarted;

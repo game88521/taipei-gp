@@ -3,6 +3,7 @@ import type { MultiplayerEventMode, ReleaseDelaySeconds } from '../shared/multip
 import { MULTIPLAYER_TRACKS } from '../shared/multiplayer-tracks';
 import type { MultiplayerClient } from './multiplayer-client';
 import { setText } from './multiplayer-ui';
+import {PrismStorageMemo} from './prism-performance';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const CHECKPOINT_KEY = 'taipei-gp-multiplayer-series-checkpoint-v1';
@@ -24,6 +25,9 @@ export function releaseRemaining(room: RoomSnapshot | null | undefined, selfId: 
 export class MultiplayerEvolutionPanel {
   private configKey = ''; private voteKey = ''; private seatsKey = '';
   private checkpoint: Checkpoint | null = null; private downloadUrl = '';
+  private volatileCheckpoint=false;private checkpointEndpoint='';
+  private checkpointMemo=new PrismStorageMemo<Checkpoint|null>(()=>this.loadCheckpoint());
+  get prismPerformance(){return{checkpointStorage:{...this.checkpointMemo.stats}};}
   private importGeneration = 0; private busy = false; private pageActive = true;
   private delaySelects = new Map<string, HTMLSelectElement>();
   constructor(private client: () => MultiplayerClient | null, private notice: (text: string) => void,
@@ -44,7 +48,7 @@ export class MultiplayerEvolutionPanel {
       if (this.client()?.checkpointSeries()) setText($('mp-series-checkpoint-status'), '正在向伺服器取得已結算的簽名續賽檔…');
     });
     $('mp-series-checkpoint-download').addEventListener('click', () => this.download());
-    $('mp-series-resume-saved').addEventListener('click', () => { this.cancelImport(); const cp = this.readCheckpoint(); if (cp) this.resume(cp.token); });
+    $('mp-series-resume-saved').addEventListener('click', () => { this.cancelImport(); const cp = this.readCheckpoint(true); if (cp) this.resume(cp.token); });
     $('mp-series-resume-paste').addEventListener('click', () => {
       this.cancelImport();
       const input = $<HTMLInputElement>('mp-series-resume-token'), token = input.value.trim();
@@ -75,12 +79,18 @@ export class MultiplayerEvolutionPanel {
     const client = this.client(); if (!client || client.room?.hostId !== client.selfId) return;
     this.checkpoint = { ...value, endpoint: client.url };
     let stored = true; try { localStorage.setItem(CHECKPOINT_KEY, JSON.stringify(this.checkpoint)); } catch { stored = false; }
+    this.volatileCheckpoint=!stored;this.checkpointMemo.invalidate();
     setText($('mp-series-checkpoint-status'), `${stored ? '已保存到本機。' : '本機儲存不可用，請下載續賽檔。'}有效至 ${new Date(value.expiresAt).toLocaleString('zh-TW')}。${value.persistent ? '同一簽名金鑰的伺服器重啟後仍可驗證。' : '伺服器尚未設定固定簽名金鑰；重啟後此檔案會失效。'}`);
     $('mp-series-checkpoint-download').hidden = false;
   }
-  private readCheckpoint() {
+  private readCheckpoint(force=false) {
+    const client=this.client();if(!client)return null;
+    if(this.volatileCheckpoint&&this.checkpoint?.endpoint===client.url&&this.checkpoint.expiresAt>Date.now())return this.checkpoint;
+    if(this.checkpointEndpoint!==client.url){this.checkpointEndpoint=client.url;this.checkpointMemo.invalidate();}
+    const value=this.checkpointMemo.get(force);return value&&value.expiresAt>Date.now()?value:null;
+  }
+  private loadCheckpoint() {
     const client = this.client(); if (!client) return null;
-    if (this.checkpoint && this.checkpoint.endpoint === client.url && this.checkpoint.expiresAt > Date.now()) return this.checkpoint;
     try {
       const raw = localStorage.getItem(CHECKPOINT_KEY); if (!raw || raw.length > 70000) return null;
       const v = JSON.parse(raw) as Partial<Checkpoint>;
@@ -90,7 +100,7 @@ export class MultiplayerEvolutionPanel {
     } catch { return null; }
   }
   private download() {
-    const cp = this.readCheckpoint(); if (!cp) return;
+    const cp = this.readCheckpoint(true); if (!cp) return;
     try {
       this.revokeDownload();
       this.downloadUrl = URL.createObjectURL(new Blob([JSON.stringify({ v: 1, token: cp.token, expiresAt: cp.expiresAt, persistent: cp.persistent })], { type: 'application/json' }));

@@ -1,19 +1,23 @@
+import {parseSurvival,type SurvivalState} from './pulse-survival.ts';
 /** Rex <game88521@gmail.com>. Anonymous city playback data; never carries a player ID, name, room code, or seat token. */
+import {parseOrienteer,parseDispatch,type OrienteerState,type DispatchState} from './orbit-city-modes.ts';
 import {COOP_CITY_STAMP} from './nexus-coop.ts';
+import {parseControlState,type ControlState} from './prism-city-modes.ts';
+import {parseCtfState,type CtfState} from './lantern-ctf.ts';
 
 export const CITY_REPLAY_VERSION='frontier-city-replay-v1';
 export const CITY_REPLAY_STEP_MS=200;
 export const CITY_REPLAY_MAX_MS=12*60_000;
-export const CITY_REPLAY_MAX_FRAMES=CITY_REPLAY_MAX_MS/CITY_REPLAY_STEP_MS+2;
+export const CITY_REPLAY_MAX_FRAMES=CITY_REPLAY_MAX_MS/CITY_REPLAY_STEP_MS+514;
 export const CITY_REPLAY_MAX_ACTORS=16;
 export const CITY_REPLAY_MAX_EVENTS=512;
 export const CITY_REPLAY_MAX_CHARS=8*1024*1024;
 export const CITY_REPLAY_CHUNK_CHARS=24*1024;
-export const CITY_REPLAY_MODES=['cruise','chase','tandem','convoy','crown','ctf','rescue','rally'] as const;
+export const CITY_REPLAY_MODES=['cruise','chase','tandem','convoy','crown','ctf','control','orienteer','dispatch','survival','rescue','rally'] as const;
 export const CITY_REPLAY_VEHICLES=['sedan','taxi','muscle','f1','super','police','pickup','rescue'] as const;
 export const CITY_REPLAY_ROLES=['driver','pursuer','runner','leader','follower','truck'] as const;
-export const CITY_REPLAY_EVENTS=['contact','capture','stage','operation','disconnect','reconnect','finish','round','weather','recover','join','leave','crown'] as const;
-export const CITY_REPLAY_DETAILS=['','approach','warning','positioning','winch','securing','returning','unloading','complete','position','wind','unwind','secure','unload','stop','driver','technician','dry','rain','night','first','second','captured','escaped','left','timeout','server-stall','removed','crown-start','crown-transfer','crown-return','safety-front','safety-rear','safety-clear','dispatch-brief','dispatch-depot','crew-cover'] as const;
+export const CITY_REPLAY_EVENTS=['contact','capture','stage','operation','disconnect','reconnect','finish','round','weather','recover','join','leave','crown','ctf','control','orienteer','dispatch','survival'] as const;
+export const CITY_REPLAY_DETAILS=['','approach','warning','positioning','winch','securing','returning','unloading','complete','position','wind','unwind','secure','unload','stop','driver','technician','dry','rain','night','first','second','captured','escaped','left','timeout','server-stall','removed','crown-start','crown-transfer','crown-return','safety-front','safety-rear','safety-clear','dispatch-brief','dispatch-depot','crew-cover','ctf-pickup','ctf-drop','ctf-return','ctf-auto-return','ctf-score','control-rotate','control-red','control-blue','control-contested','control-empty','orienteer-station','orienteer-return','dispatch-claimed','dispatch-delivered','dispatch-expired','survival-supply','survival-timeout','survival-complete','survival-invalid'] as const;
 export const CITY_REPLAY_REASONS=['complete','timeout','captured','left','server-stall','stopped','invalid-state','integrity'] as const;
 export type CityReplayMode=typeof CITY_REPLAY_MODES[number];
 export type CityReplayEventType=typeof CITY_REPLAY_EVENTS[number];
@@ -25,7 +29,8 @@ export interface CityReplayDescriptor{key:string;ready:boolean;frames:number;dur
 export interface CityReplayPart{type:'city-replay-part';key:string;offset:number;totalChars:number;text:string}
 export interface CityReplayPose{actor:number;vehicle:CityReplayVehicle;x:number;y:number;z:number;h:number;vx:number;vz:number;steer:number;pitch:number;roll:number;epoch:number;visible:boolean;role:CityReplayRole;outcome:''|'captured'|'escaped'|'left'}
 export interface CityReplayDuty{stage:'approach'|'warning'|'positioning'|'winch'|'securing'|'returning'|'unloading'|'complete';integrity:number;operation:number;dwell:number;next:number;winch:{along:number;lateral:number;blocked:boolean};loaded:boolean;incident:{x:number;y:number;z:number;h:number}|null}
-export interface CityReplayFrame{at:number;weather:CityReplayWeather;cars:CityReplayPose[];duty:CityReplayDuty|null}
+/** Optional for pre-Prism archives; flags are sampled authority state, never inferred from proximity. */
+export interface CityReplayFrame{at:number;weather:CityReplayWeather;cars:CityReplayPose[];duty:CityReplayDuty|null;ctf?:CtfState;control?:ControlState;orienteer?:OrienteerState;dispatch?:DispatchState;survival?:SurvivalState}
 export interface CityReplayEvent{at:number;type:CityReplayEventType;actors:number[];detail:typeof CITY_REPLAY_DETAILS[number]}
 export interface CityReplayArchive{schema:1;version:typeof CITY_REPLAY_VERSION;cityStamp:string;source:'social'|'duty';mode:CityReplayMode;weather:CityReplayWeather;durationMs:number;recordedMs:number;truncated:boolean;reason:CityReplayReason;actors:{slot:number}[];frames:CityReplayFrame[];events:CityReplayEvent[]}
 const object=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
@@ -47,16 +52,23 @@ export function parseCityReplay(value:unknown):CityReplayArchive|null{
  for(const actor of value.actors)if(!object(actor)||!exact(actor,['slot'])||!integer(actor.slot,0,3))return null;
  const count=value.actors.length,seenActors=new Set<number>();let prior=-1;
  for(const frame of value.frames){
-  if(!object(frame)||!exact(frame,['at','weather','cars','duty'])||!number(frame.at,0,value.recordedMs)||frame.at<=prior||!includes(['dry','rain','night'],frame.weather)||!Array.isArray(frame.cars)||frame.cars.length<1||frame.cars.length>(value.source==='duty'?1:4)||frame.duty!==null&&(value.source!=='duty'||!validCityReplayDuty(frame.duty))||value.source==='duty'&&value.mode==='rescue'&&frame.duty===null)return null;
+  if(!object(frame)||!exact(frame,['at','weather','cars','duty',...frame.ctf!==undefined?['ctf']:[],...frame.control!==undefined?['control']:[],...frame.orienteer!==undefined?['orienteer']:[],...frame.dispatch!==undefined?['dispatch']:[],...frame.survival!==undefined?['survival']:[]])||!number(frame.at,0,value.recordedMs)||frame.at<=prior||!includes(['dry','rain','night'],frame.weather)||!Array.isArray(frame.cars)||frame.cars.length<1||frame.cars.length>(value.source==='duty'?1:4)||frame.duty!==null&&(value.source!=='duty'||!validCityReplayDuty(frame.duty))||value.source==='duty'&&value.mode==='rescue'&&frame.duty===null||frame.ctf!==undefined&&(value.mode!=='ctf'||!parseCtfState(frame.ctf))||frame.control!==undefined&&(value.mode!=='control'||!parseControlState(frame.control))||frame.orienteer!==undefined&&(value.mode!=='orienteer'||!parseOrienteer(frame.orienteer))||frame.dispatch!==undefined&&(value.mode!=='dispatch'||!parseDispatch(frame.dispatch))||frame.survival!==undefined&&(value.mode!=='survival'||!parseSurvival(frame.survival))||value.mode==='survival'&&(!frame.survival||frame.cars.length!==1))return null;
   prior=frame.at;const frameActors=new Set<number>(),frameSlots=new Set<number>();
   for(const p of frame.cars){
    if(!object(p)||!exact(p,['actor','vehicle','x','y','z','h','vx','vz','steer','pitch','roll','epoch','visible','role','outcome'])||!integer(p.actor,0,count-1)||frameActors.has(p.actor)||frameSlots.has(value.actors[p.actor].slot)||!includes(CITY_REPLAY_VEHICLES,p.vehicle)||!number(p.x,-15000,15000)||!number(p.z,-15000,15000)||!number(p.y,-150,800)||!number(p.h,-Math.PI,Math.PI)||!number(p.vx,-200,200)||!number(p.vz,-200,200)||!number(p.steer,-2,2)||!number(p.pitch,-200,200)||!number(p.roll,-200,200)||!integer(p.epoch,0,1e9)||typeof p.visible!=='boolean'||!includes(CITY_REPLAY_ROLES,p.role)||!includes(['','captured','escaped','left'],p.outcome)||value.source==='social'&&(p.vehicle==='rescue'||p.role==='truck')||value.source==='duty'&&value.mode==='rescue'&&(p.vehicle!=='rescue'||p.role!=='truck'))return null;
    frameActors.add(p.actor);frameSlots.add(value.actors[p.actor].slot);seenActors.add(p.actor);
   }
+  const validatedCars=frame.cars as unknown as CityReplayPose[],validatedActors=value.actors as {slot:number}[];
+  if(frame.ctf!==undefined&&parseCtfState(frame.ctf)!.flags.some(f=>f.carrierSlot!==null&&!validatedCars.some(p=>validatedActors[p.actor].slot===f.carrierSlot&&p.visible)))return null;
+ }
+ if(value.frames.some(f=>object(f)&&f.ctf!==undefined)&&value.frames.some(f=>!object(f)||f.ctf===undefined))return null;
+ if(value.mode==='survival'){
+  const frames=value.frames as unknown as CityReplayFrame[],first=frames[0].survival!;let stage=-1,elapsed=-1;
+  for(const frame of frames){const s=frame.survival!;if(s.seed!==first.seed||s.courseStamp!==first.courseStamp||JSON.stringify(s.checkpoints)!==JSON.stringify(first.checkpoints)||s.stage<stage||s.elapsedMs<elapsed)return null;stage=s.stage;elapsed=s.elapsedMs;}
  }
  if(value.frames[0].at!==0||value.frames[0].weather!==value.weather||Math.abs(prior-value.recordedMs)>.01||seenActors.size!==count)return null;
  prior=-1;
- for(const e of value.events){if(!object(e)||!exact(e,['at','type','actors','detail'])||!number(e.at,0,value.recordedMs)||e.at<prior||!includes(CITY_REPLAY_EVENTS,e.type)||!includes(CITY_REPLAY_DETAILS,e.detail)||!Array.isArray(e.actors)||e.actors.length>4||new Set(e.actors).size!==e.actors.length||e.actors.some(a=>!integer(a,0,count-1)))return null;if(e.type==='crown'&&(value.source!=='social'||value.mode!=='crown'||!includes(['crown-start','crown-transfer','crown-return'],e.detail)||e.actors.length!==(e.detail==='crown-transfer'?2:1))||String(e.detail).startsWith('crown-')&&e.type!=='crown')return null;prior=e.at;}
+ for(const e of value.events){if(!object(e)||!exact(e,['at','type','actors','detail'])||!number(e.at,0,value.recordedMs)||e.at<prior||!includes(CITY_REPLAY_EVENTS,e.type)||!includes(CITY_REPLAY_DETAILS,e.detail)||!Array.isArray(e.actors)||e.actors.length>4||new Set(e.actors).size!==e.actors.length||e.actors.some(a=>!integer(a,0,count-1)))return null;if(e.type==='crown'&&(value.source!=='social'||value.mode!=='crown'||!includes(['crown-start','crown-transfer','crown-return'],e.detail)||e.actors.length!==(e.detail==='crown-transfer'?2:1))||String(e.detail).startsWith('crown-')&&e.type!=='crown')return null;if(e.type==='ctf'&&(value.source!=='social'||value.mode!=='ctf'||!String(e.detail).startsWith('ctf-')||e.actors.length!==(e.detail==='ctf-auto-return'?0:1))||String(e.detail).startsWith('ctf-')&&e.type!=='ctf')return null;if(e.type==='control'&&(value.source!=='social'||value.mode!=='control'||!String(e.detail).startsWith('control-'))||String(e.detail).startsWith('control-')&&e.type!=='control')return null;if(e.type==='orienteer'&&(value.mode!=='orienteer'||!String(e.detail).startsWith('orienteer-'))||e.type==='dispatch'&&(value.mode!=='dispatch'||!['dispatch-claimed','dispatch-delivered','dispatch-expired'].includes(String(e.detail))))return null;if(e.type==='survival'&&(value.mode!=='survival'||!String(e.detail).startsWith('survival-'))||String(e.detail).startsWith('survival-')&&e.type!=='survival')return null;prior=e.at;}
  return structuredClone(value) as unknown as CityReplayArchive;
 }
 export function decodeCityReplay(text:string):CityReplayArchive{
@@ -73,5 +85,8 @@ export function cityReplayFrameAt(replay:CityReplayArchive,at:number):CityReplay
  while(lo<hi){const mid=(lo+hi+1)>>1;if(replay.frames[mid].at<=t)lo=mid;else hi=mid-1;}
  const a=replay.frames[lo],b=replay.frames[Math.min(lo+1,replay.frames.length-1)],f=(t-a.at)/(b.at-a.at||1);
  if(t===b.at)return structuredClone(b);
- return{at:t,weather:a.weather,duty:structuredClone(a.duty),cars:a.cars.map(p=>{const next=b.cars.find(c=>c.actor===p.actor),out={...p};if(!next||!p.visible||!next.visible||p.epoch!==next.epoch||p.vehicle!==next.vehicle||Math.hypot(next.x-p.x,next.z-p.z)>50||Math.abs(next.y-p.y)>4)return out;for(const key of['x','y','z','vx','vz','steer','pitch','roll'] as const)out[key]=mix(p[key],next[key],f);out.h=p.h+Math.atan2(Math.sin(next.h-p.h),Math.cos(next.h-p.h))*f;return out;})};
+ const cars=a.cars.map(p=>{const next=b.cars.find(c=>c.actor===p.actor),out={...p};if(!next||!p.visible||!next.visible||p.epoch!==next.epoch||p.vehicle!==next.vehicle||Math.hypot(next.x-p.x,next.z-p.z)>50||Math.abs(next.y-p.y)>4)return out;for(const key of['x','y','z','vx','vz','steer','pitch','roll'] as const)out[key]=mix(p[key],next[key],f);out.h=p.h+Math.atan2(Math.sin(next.h-p.h),Math.cos(next.h-p.h))*f;return out;});
+ const ctf=a.ctf?structuredClone(a.ctf):undefined;
+ if(ctf)for(const flag of ctf.flags)if(flag.carrierSlot!==null){const carrier=cars.find(p=>replay.actors[p.actor].slot===flag.carrierSlot);if(carrier){flag.x=carrier.x;flag.y=carrier.y;flag.z=carrier.z;}}
+ return{at:t,weather:a.weather,duty:structuredClone(a.duty),cars,...ctf?{ctf}:{},...a.control?{control:structuredClone(a.control)}:{},...a.orienteer?{orienteer:structuredClone(a.orienteer)}:{},...a.dispatch?{dispatch:structuredClone(a.dispatch)}:{},...a.survival?{survival:structuredClone(a.survival)}:{}};
 }

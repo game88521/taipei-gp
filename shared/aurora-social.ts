@@ -1,20 +1,23 @@
 /** Rex <game88521@gmail.com>. Party state contains public slots and scores, never seat credentials. */
+import {PULSE_PARTY_VERSION,parsePulsePartyState,type PulsePartyState,type PulsePartyMode} from './pulse-party.ts';
 export const PARTY_VERSION='aurora-social-party-v1';
 export const PARTY_MODES=['cruise','convoy','crown','chase'] as const;
-export type PartyMode=typeof PARTY_MODES[number];
-export const PARTY_LABELS:Record<PartyMode,string>={cruise:'自由巡航（不計分）',convoy:'車隊巡遊',crown:'移動王冠',chase:'警匪追逐'};
+export type PartyMode=PulsePartyMode;
+export const PARTY_LABELS:Record<PartyMode,string>={cruise:'自由巡航（不計分）',convoy:'車隊巡遊',crown:'移動王冠',chase:'警匪追逐',ctf:'城市搶旗',control:'輪轉據點',orienteer:'積分定向',dispatch:'搶單配送'};
 export const PARTY_ROUND_LIMIT=20;
 export interface PartyAward{slot:number;points:number}
 export interface PartyRound{number:number;mode:PartyMode;reason:string;awards:PartyAward[]}
-export interface PartyState{v:typeof PARTY_VERSION;ballot:number;rounds:PartyRound[];scores:{slot:number;points:number}[];votes:{slot:number;mode:PartyMode}[];selected:PartyMode|null}
+export interface LegacyPartyState{v:typeof PARTY_VERSION;ballot:number;rounds:PartyRound[];scores:{slot:number;points:number}[];votes:{slot:number;mode:PartyMode}[];selected:PartyMode|null}
+export type PartyState=LegacyPartyState|PulsePartyState;
 const obj=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const exact=(v:Record<string,unknown>,keys:string[])=>Object.keys(v).length===keys.length&&Object.keys(v).every(k=>keys.includes(k));
 const integer=(v:unknown,lo:number,hi:number):v is number=>Number.isSafeInteger(v)&&Number(v)>=lo&&Number(v)<=hi;
-export const partyMode=(v:unknown):v is PartyMode=>PARTY_MODES.includes(v as PartyMode);
+export const partyMode=(v:unknown):v is typeof PARTY_MODES[number]=>PARTY_MODES.includes(v as typeof PARTY_MODES[number]);
 export function partyChoice(votes:{slot:number;mode:PartyMode}[]):PartyMode|null{
  if(!votes.length)return null;const counts=PARTY_MODES.map(mode=>votes.filter(v=>v.mode===mode).length),max=Math.max(...counts);return PARTY_MODES[counts.indexOf(max)];
 }
 export function parsePartyState(raw:unknown,slots?:number[]):PartyState|null{
+ if(obj(raw)&&raw.v===PULSE_PARTY_VERSION)return parsePulsePartyState(raw,slots);
  if(!obj(raw)||!exact(raw,['v','ballot','rounds','scores','votes','selected'])||raw.v!==PARTY_VERSION||!integer(raw.ballot,1,1e9)||!Array.isArray(raw.rounds)||raw.rounds.length>PARTY_ROUND_LIMIT||!Array.isArray(raw.scores)||raw.scores.length<1||raw.scores.length>4||!Array.isArray(raw.votes)||raw.votes.length>4||raw.selected!==null&&!partyMode(raw.selected))return null;
  const seen=new Set<number>();for(const row of raw.scores){if(!obj(row)||!exact(row,['slot','points'])||!integer(row.slot,0,3)||seen.has(row.slot)||!integer(row.points,0,PARTY_ROUND_LIMIT*5))return null;seen.add(row.slot);}
  if(slots&&(slots.length!==seen.size||slots.some(slot=>!seen.has(slot))))return null;

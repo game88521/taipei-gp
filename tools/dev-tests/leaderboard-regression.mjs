@@ -6,13 +6,9 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { SourceTextModule, SyntheticModule } from 'node:vm';
-import { resolve, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { createLeaderboardHandler } from '../../api/leaderboard.js';
 import { trackManifest as track, validateLapProof, boardKey } from '../../shared/lap-proof.js';
-
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const baseline = resolve(process.argv[2] ?? process.env.GP_BASELINE_DIR ?? resolve(root, '../taipei-gp-priority-before-20261111'));
+import {legacyLeaderboardSource,legacyLeaderboardProvenance} from './prism-legacy-leaderboard.mjs';
 
 const contract = JSON.parse(readFileSync('postman/leaderboard.openapi.json', 'utf8'));
 assert.equal(contract.openapi, '3.1.0');
@@ -87,17 +83,15 @@ async function send(body, { idem = randomUUID(), ip = randomUUID(), raw } = {}) 
 async function get(query = '') { const r = await fetch(`${origin}/api/leaderboard${query}`); return { status: r.status, body: await r.json() }; }
 const pass = (name, data = {}) => cases.push({ name, pass: true, ...data });
 try {
-  // 修改前 API 對照：只把其上游定向至本機，其餘處理程式完全使用原檔。
-  const original = readFileSync(resolve(baseline, 'api/leaderboard.js'), 'utf8')
-    .replace(/^const URL_ =.*$/m, `const URL_ = ${JSON.stringify(redisUrl)};`)
-    .replace(/^const TOKEN =.*$/m, "const TOKEN = 'local-fixture-only';");
+  // 固定歷史 API 對照：只有 URL_／TOKEN 宣告去敏並定向至本機，其餘邏輯保留。
+  const original = legacyLeaderboardSource(redisUrl);
   const old = new SourceTextModule(original); await old.link(() => {}); await old.evaluate();
   activeHandler = old.namespace.default;
   assert.equal((await send(payload())).status, 200); assert.equal((await send(payload(undefined, 68))).status, 200);
   assert.equal((await get()).body.top.length, 1);
   mode = 'error'; const oldFailure = await get(); assert.equal(oldFailure.status, 500); assert.ok(oldFailure.body.error.includes('SECRET_TEST_TOKEN'));
   mode = 'normal'; activeHandler = handler; storage.clear();
-  pass('before reproduces same-name merge/internal error exposure; new handler separates/redacts');
+  pass('before reproduces same-name merge/internal error exposure; new handler separates/redacts',{legacyFixture:legacyLeaderboardProvenance});
   const a = payload(), b = payload(undefined, 68);
   assert.equal(validateLapProof(a.proof, a.time, a.board.rules).ok, true);
   assert.equal((await send(a)).status, 200); assert.equal((await send(b)).status, 200);

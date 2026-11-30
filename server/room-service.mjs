@@ -1,4 +1,5 @@
 import { randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
+import {prepareOrbitMessage} from './orbit-broadcast.mjs';
 import { readFileSync } from 'node:fs';
 import { Car, buildMultiplayerTrackGeometry, getMultiplayerTrack, verifyMultiplayerTrackData, DEFAULT_MULTIPLAYER_TRACK_ID, resolveMultiplayerCollisions } from './physics.mjs';
 import { PROTOCOL_VERSION, PHYSICS_VERSION, CATALOG_STAMP } from '../shared/multiplayer-protocol.ts';
@@ -120,10 +121,10 @@ export class RoomService {
     return client;
   }
 
-  send(client, message) {
+  send(client, message, prepared) {
     if (!client || client.ws.readyState !== 1) return false;
     if (client.ws.bufferedAmount > MAX_BUFFERED_BYTES) { client.ws.close(1013, 'Slow connection'); return false; }
-    try { client.ws.send(JSON.stringify(message)); return true; } catch { return false; }
+    try { client.ws.send(prepared?.raw ?? JSON.stringify(message)); return true; } catch { return false; }
   }
 
   fail(client, code, request) {
@@ -943,9 +944,9 @@ export class RoomService {
   }
 
   broadcast(room, type, now = this.now()) {
-    const roomSnapshot = this.snapshot(room, now);
-    for (const player of room.players.values()) if (player.connected) this.send(player.client, { type, room: roomSnapshot });
-    for (const viewer of room.spectators.values()) this.send(viewer.client, { type, room: roomSnapshot });
+    const message={type,room:this.snapshot(room,now)},prepared=prepareOrbitMessage(message);
+    for (const player of room.players.values()) if (player.connected) this.send(player.client,message,prepared);
+    for (const viewer of room.spectators.values()) this.send(viewer.client,message,prepared);
   }
 
   heartbeat() {

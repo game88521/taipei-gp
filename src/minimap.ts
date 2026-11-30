@@ -1,6 +1,7 @@
 import { TOWER_101 } from './track';
 import type { RoadNet, Seg } from './citydata';
 import {radarPoint,type FrontierRadarFriend} from './frontier-radar';
+import type {PrismCtfMarker} from './prism-ctf-tactics';
 
 // 小地圖：以車子為中心、車頭朝上，畫半徑 220 m 內的道路
 
@@ -19,7 +20,7 @@ export class Minimap {
     this.g = canvas.getContext('2d')!;
   }
 
-  draw(x: number, z: number, h: number, extra?: { route: [number, number][] | null; next: [number, number] | null; rivals: { x: number; z: number; color?: string }[]; flags: { x: number; z: number }[];friends?:readonly FrontierRadarFriend[] }) {
+  draw(x: number, z: number, h: number, extra?: { route: [number, number][] | null; next: [number, number] | null; rivals: { x: number; z: number; color?: string }[]; flags: { x: number; z: number }[];friends?:readonly FrontierRadarFriend[];tactical?:readonly PrismCtfMarker[] }) {
     const g = this.g, W = this.canvas.width, H = this.canvas.height, k = W / 2 / RANGE;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, W, H);
@@ -99,6 +100,8 @@ export class Minimap {
         g.font=`bold ${12*unit}px sans-serif`;g.textAlign='center';g.textBaseline='middle';g.fillStyle='#101824';const text=String(friend.slot+1)+(friend.dy>1.8?'↑':friend.dy< -1.8?'↓':'');g.fillRect(sx-12*unit,sy+8*unit,24*unit,16*unit);g.fillStyle=friend.color;g.fillText(text,sx,sy+16*unit);
       }g.restore();
     }
+    // CTF objective icons stay upright and clamp to the map rim; no raw player data.
+    if(extra?.tactical?.length){g.save();g.setTransform(1,0,0,1,0,0);const unit=W/300,c=Math.cos(h),s=Math.sin(h);for(const marker of extra.tactical.slice(0,4)){if(![marker.x,marker.z].every(Number.isFinite))continue;const dx=marker.x-x,dz=marker.z-z,distance=Math.hypot(dx,dz),scale=distance>RANGE*.78?RANGE*.78/distance:1,sx=W/2+(-c*dx+s*dz)*scale*k,sy=H/2+(-s*dx-c*dz)*scale*k,color=marker.team==='red'?'#ff8090':'#83d5ff',radius=(marker.primary?10:8)*unit,vertices=marker.team==='red'?3:4;g.beginPath();for(let i=0;i<vertices;i++){const a=-Math.PI/2+i*Math.PI*2/vertices,px=sx+Math.cos(a)*radius,py=sy+Math.sin(a)*radius;if(i===0)g.moveTo(px,py);else g.lineTo(px,py);}g.closePath();g.fillStyle='#07121f';g.fill();g.strokeStyle=color;g.lineWidth=(marker.primary?3:2)*unit;g.stroke();g.font=`bold ${11*unit}px sans-serif`;g.textAlign='center';g.textBaseline='top';g.fillStyle='#07121f';g.fillRect(sx-9*unit,sy+10*unit,18*unit,14*unit);g.fillStyle=color;g.fillText(marker.kind==='base'?'家':'旗',sx,sy+10*unit);}g.restore();}
     g.restore();
     // 自己的車（固定在中心朝上）
     g.setTransform(1, 0, 0, 1, W / 2, H / 2);

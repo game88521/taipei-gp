@@ -25,7 +25,7 @@ export const mountMultiplayerReplay: Mount = getClient => {
   panel.addEventListener('toggle',()=>{if(panel.open){status.textContent='正在載入回放工具…';void load('library');}else if(!api)loader.cancel();});
   fetchButton.onclick=()=>{void load('fetch');}; sync();
   return {
-    get current(){return api?.current??null;}, get active(){return api?.active??false;}, get ready(){return api?.ready??false;}, get at(){return api?.at??0;},
+    get diagnostics(){return api?.diagnostics??null;},get current(){return api?.current??null;}, get active(){return api?.active??false;}, get ready(){return api?.ready??false;}, get at(){return api?.at??0;},
     seek(at:number){api?.seek(at);}, async play(value){const mounted=await load('api');if(!mounted)throw Error(loader.error||'回放工具尚未載入。');return mounted.play(value);},
   };
 };

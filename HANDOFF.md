@@ -1,3 +1,65 @@
+<!-- pulse-release-20261130 -->
+# 2026-11-30 Prism／Orbit／Pulse 最新版發布
+
+作者：Rex <game88521@gmail.com>。使用者已明確授權「幫我上新版」，本次將三輪累積已驗證的217個檔案提交，並正常推送main與multiplayer-test。沿用原網址 https://taipei-gp.vercel.app/、多人頁 /multiplayer.html 及公開端點 wss://taipei-gp.onrender.com/ws。
+
+完整功能封版4d01f5cf8a88，54套序列驗證PASS；710份產品／合約及431份測試來源與不可變收據逐檔相符。四核心raw bytes保持。發布另在獨立副本用正式WSS本機建置並fresh跑固定三基準54.425／162.0／175.7、aiHits0／8／5，不改寫原54套功能證據。新增gitignore僅排除本機Orbit／Pulse證據與獨立瀏覽器資料。
+
+實際commit、push、Vercel正式部署與Render狀態以DCISI/taipei-pulse-release-*.json及TAIPEI_PULSE_RELEASE.md為準；此前綴不代替成功收據。Render設定autoDeploy:false，需控制台確認同提交Live；公開health未列Pulse全部能力或完整SHA，不能由舊旗標相符推論全部後端已更新。保留ALLOWED_ORIGINS、兩個既有簽章金鑰與持久Redis設定，不讀印秘密、不新增付費服務。
+
+僅公開Git／部署中繼資料、靜態產物及health驗部署，沒有正式站試玩或開房。iPhone17／Safari／VoiceOver、外網四真人、真Redis Lua、容量與耗電溫度仍未驗證；checkpoint最新世代仍在RAM，固定簽章不代表跨重啟永久防重播。以下原HANDOFF bytes完整保留，歷史未提交／未部署文字是當時狀態。
+
+---
+
+<!-- pulse-local-4d01f5cf8a88 -->
+# 2026-11-30 最新：Pulse 十二項優化與新玩法
+
+作者：Rex <game88521@gmail.com>。承接 main `48660dac6b0ac2f370c5829f55629951c5c668ac` 與原案既有未提交 Prism／Orbit 修改；本輪本機封版 **`4d01f5cf8a88`**，**54 套完整序列驗證 PASS**。固定 54.425／162.0／175.7 與 aiHits 0／8／5 保持，四核心 raw bytes 未改。
+
+固定 1～12 已實作：NG3／NG4 OPEN 快照停更安全恢復、GP／城市回放按需呈現、搶旗／定向／生存專用離線包、兩級 AI 搶旗戰術、站號與權威停妥進度、TT 失時一鍵路段練習、任務卡與離散事件讀屏、夜間／雨夜柔和補光、隊內快捷戰術訊號、離線完整匿名回放、八模式固定／輪換搭檔派對與站間積分續局，以及固定種子的真離線時間補給生存路線。入口見 [PULSE_PROGRESS.md](./PULSE_PROGRESS.md)，完整結果見 [PULSE_VALIDATION.md](./PULSE_VALIDATION.md) 及各 PULSE 分項文件。
+
+這是本輪最後一次加入的交接前綴，下方舊 HANDOFF bytes 完整保留。**尚未 commit、push 或部署；實際套回原案以 DCISI/taipei-gp-pulse-delivery/result.json 的 APPLIED_BUILD_VERIFIED／verified:true 為準。** Apply-TaipeiPulse.ps1 預設唯讀預檢，-Apply -Build 先備份、逐檔 CAS、保留所有未選檔案、離線建置及驗雜湊。失敗先讀收據與備份，不盲目重跑歷史 apply。
+
+備份共 50 類，新增易讀偏好與生存摘要，舊合法格式保持可讀；私人原席／雲端秘密不匯出。三離線玩法共用完整城市資產，SHA256／bytes 逐檔驗證；已實際驗證關閉原 runtime、清 HTTP cache 且 page＋SW 同時斷網的新頁冷啟動，未快取 probe 失敗，三入口本機 running／零 WS。這不代表 Safari 飛航或長期保留已驗證。
+
+多人新能力需前後端同版；Render 仍依既有手動發布流程，後續需另行發布授權。保留 ALLOWED_ORIGINS、兩個固定簽章金鑰與持久 Redis 設定。固定簽章可跨重啟驗真，但最新世代只存在 RAM，不能宣稱重啟後拒絕所有尚有效舊票據。搶旗／據點／配送派對需四真人，其他派對玩法二至四人；最多20場。原網址與多人端點不因本機修改改變。
+
+沒有正式站試玩。iPhone 17／Safari／VoiceOver、實體飛航／PWA、外網四真人、真 Redis Lua、免費主機容量、AI 人工平衡／自然完整返家得分、長時間耗電溫度未驗證。桌面工作量不換算 FPS。手機最後依 [PULSE_PHONE_TEST_PLAN.md](./PULSE_PHONE_TEST_PLAN.md) 補驗。完整不可變證據：`tools/dev-tests/pulse-validation-1796013816629-d89be792`；原始 FAIL 與真 Orbit 修前對照留於 DCISI/taipei-gp-pulse-work/tools/dev-tests。
+
+---
+
+<!-- orbit-local-6fc5e60fa798 -->
+# 2026-11-27 最新：Orbit 十二項優化與新玩法
+
+作者：Rex <game88521@gmail.com>。承接 main `48660dac6b0ac2f370c5829f55629951c5c668ac` 與原案既有未提交 Prism 修改；本輪本機封版 **`6fc5e60fa798`**，**39 套完整序列驗證 PASS**。固定 54.425／162.0／175.7 與 aiHits 0／8／5 保持，car／track／rivals／pitlane 四核心 raw bytes 未改。
+
+本輪固定 1～12 已實作：NG3／NG4 自車預測及隊友插值、有界自動續接與操控確認、多人回放重用／按需繪製及 30／60 目標、共用快照與序列化、玩法圖文卡、事件／書籤時間軸、NG4 分支流程圖、車庫視角／縮放／日夜、雲端歷史還原點、真離線單人 AI 搶旗、單人／多人積分定向賽，以及四真人 2v2 搶單配送。詳見 [ORBIT_PROGRESS.md](./ORBIT_PROGRESS.md)、[ORBIT_VALIDATION.md](./ORBIT_VALIDATION.md) 與各分項文件。
+
+本段在完整驗證後最後一次加入，下方舊 HANDOFF bytes 全數保留。**尚未 commit、push 或部署；實際套回原案只以 DCISI/taipei-gp-orbit-delivery/result.json 的 APPLIED_BUILD_VERIFIED／verified:true 為準。** Apply-TaipeiOrbit.ps1 預設唯讀預檢；-Apply -Build 先備份、CAS 套用本輪來源、保留其他檔案、離線建置並核對封版。若失敗先讀 result.json 與備份，不可盲目重跑歷史 apply。
+
+備份新增兩類離線摘要，共 48 類，舊格式保持可讀；私人席位與同步帳戶秘密仍不匯出。雲端每份 UTF8 JSON 上限 3,000,000 bytes，最多另留四個舊版本且舊版本合計不超過 6,000,000 bytes；明確還原舊雲端內容會新增 revision，本機不會因此自動改動。離線搶旗與離線定向需城市資源已載入；pagehide 後保留存檔保護，要求重新載入。
+
+新增線上定向／配送需要前後端同版（orbit-orienteer-v1／orbit-dispatch-v1）。Render 原設手動部署；後續發布另需使用者授權，保留 ALLOWED_ORIGINS、兩個既有簽章金鑰與持久 Redis 設定。原網址與對戰端點不因本機實作改變。
+
+沒有正式站試玩。真 Redis Lua／公開 Functions、iPhone 17／Safari／VoiceOver、外網真人四人、免費服務容量、人工玩法平衡與長時間耗電溫度未驗證。最後依 [ORBIT_PHONE_TEST_PLAN.md](./ORBIT_PHONE_TEST_PLAN.md) 補驗；效能工作量不當作 FPS 承諾。歷次原始 FAIL 與修前對照保留於 DCISI/taipei-gp-orbit-work/tools/dev-tests，完整不可變收據在 `tools/dev-tests/orbit-validation-1795763673975-9502ece5`。
+
+---
+
+<!-- prism-local-e9637605dbbe -->
+# 2026-11-27 最新：Prism 十二項優化與新玩法
+
+作者：Rex <game88521@gmail.com>。承接main `48660dac6b0ac2f370c5829f55629951c5c668ac`，本機封版build `e9637605dbbe`，29套完整序列驗證通過；固定54.425／162.0／175.7與aiHits0／8／5及四核心raw bytes保持。
+
+本輪固定1～12已實作：城市服務可取消等待與診斷、HUD專注、搶旗戰術導引、低動態低閃爍、雲端差異與容量／回放勾選、多人與回放遠車LOD、城市遠景分區及局部上傳、快照／UI／storage分流、完整旗幟事件回放、單雙人AI搶旗練習、NG4 2～4人合作分支投票，以及四真人2v2輪轉據點戰。詳見[PRISM_PROGRESS.md](./PRISM_PROGRESS.md)、[PRISM_VALIDATION.md](./PRISM_VALIDATION.md)及[JSON](./PRISM_VALIDATION.json)。
+
+本段在全部本機驗證後最後一次加入，以下舊HANDOFF bytes完整保留。**尚未commit、push或部署；實際套回原案只以DCISI/taipei-gp-prism-delivery/result.json的APPLIED_BUILD_VERIFIED／verified:true為準。** 外層Apply-TaipeiPrism.ps1預設唯讀預檢，-Apply -Build先備份、CAS逐檔套入、離線建置及核對其他檔案保留；若失敗不可直接重跑歷史apply，先讀收據與備份。
+
+新增能力要求前後端同版，Render原設手動部署；發布需另獲使用者授權，保留ALLOWED_ORIGINS與兩個既有簽章金鑰。原網址與對戰端點不因本機修改而改變。備份46類並支援舊42／45等格式；私人同步／原席憑證不進備份。AI搶旗練習需要服務，雲端仍為3MB解碼JSON上限，沒有宣稱壓縮擴容。
+
+未在正式站試玩。真Redis Lua／Vercel Functions、iPhone17／Safari／VoiceOver、外網真人四人、長場容量與溫度耗電未驗證；依[PRISM_PHONE_TEST_PLAN.md](./PRISM_PHONE_TEST_PLAN.md)最後補驗。效能工作量證據不換算FPS。原始FAIL、修前對照與完整截圖保留在DCISI/taipei-gp-prism-work/tools/dev-tests，見驗證文件精確限制。
+
+---
+
 <!-- lantern-release-20261126 -->
 # 2026-11-26 Lantern 新版發布
 

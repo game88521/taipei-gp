@@ -1,6 +1,8 @@
 import { RaceAnalysis, type AnalysisField } from './race-analysis';
 import { TtCoach, interpolateCoach, type CoachSample, type CoachTrace, type CoachReference } from './tt-coach';
 import { coachAdvice } from './expedition-coach';
+import {buildCoachPractice} from './pulse-coach-practice';
+import type {PracticeConfig} from './tt-practice';
 
 const tyre = (i: number) => ['軟胎', '中胎', '硬胎', '雨胎'][i] ?? '未知胎';
 const seconds = (n: number | null) => n === null ? '資料不足' : `${n.toFixed(3)} 秒`;
@@ -31,6 +33,7 @@ function graph(current: CoachTrace | null, reference: CoachTrace | null, length:
 }
 export interface RacingToolsOptions {
   raceHost: HTMLElement; ttHost: HTMLElement; trackLength: number; trackKey: string; rules: () => string;
+  practiceAdvice?(config:PracticeConfig,metadata:{rules:string;trackKey:string;reference:CoachReference;from:number;to:number;loss:number}):void;
 }
 /** 由 main 注入完成步驟的數據，DOM 僅在展開面板時更新，與核心物理分離。 */
 export class RacingToolsUi {
@@ -45,6 +48,7 @@ export class RacingToolsUi {
   private ttFocus = element('select');
   private lastRaceRender = -1;
   private lastTtRender = -1;
+  private adviceGeneration = 0;
   constructor(private options: RacingToolsOptions) {
     this.race = new RaceAnalysis(options.trackLength); this.coach = new TtCoach(options.trackLength);
     this.racePanel.id = 'gp-race-analysis'; this.racePanel.className = 'feature-card';
@@ -92,6 +96,7 @@ export class RacingToolsUi {
   finishTtLap({ time, valid, newBest }: { time: number; valid: boolean; newBest: boolean }) { const result = this.coach.finish(time, valid, newBest); this.renderTt(); return result; }
   resetTtLap() { this.coach.resetLap(); this.lastTtRender = -1; }
   renderTt() {
+    const generation = ++this.adviceGeneration, rules = this.options.rules();
     const reference = this.coach.reference(this.ttReference.value as CoachReference), last = this.coach.reference('last');
     const focus = this.ttFocus.value === 'last' ? last : this.coach.current(); this.ttBody.replaceChildren();
     const note = element('p', '藍線：比較圈速度；橘線：參考圈速度。下方紅色／紫色：煞車。依相同距離對齊；正差表示較慢。完整有效 PB 遙測依賽道版本／規則保存，最多10份，每份4096點；目前圈與上圈只留本頁。'); note.className = 'sub'; this.ttBody.append(note);
@@ -105,7 +110,18 @@ export class RacingToolsUi {
     if (focus && reference) {
       const advice = element('section'); advice.id = 'expedition-coach-advice'; advice.append(element('h3', '優先改善的三個路段'));
       const tips = coachAdvice(focus, reference, this.options.trackLength);
-      if (tips.length) for (const tip of tips) advice.append(element('p', tip.text));
+      if (tips.length) for (const tip of tips) {
+        const row = element('p', tip.text), config = buildCoachPractice(tip, reference, this.options.trackLength);
+        if (config && this.options.practiceAdvice) {
+          const practice = element('button', '練這段'); practice.type = 'button'; practice.className = 'tt-coach-practice';
+          practice.style.minHeight = '44px'; practice.setAttribute('aria-label', `獨立練習 ${Math.round(tip.from)} 至 ${Math.round(tip.to)} 公尺，該段失時 ${tip.loss.toFixed(3)} 秒`);
+          practice.addEventListener('click', () => {
+            if (generation !== this.adviceGeneration || rules !== this.options.rules() || !practice.isConnected) return;
+            practice.disabled = true;
+            this.options.practiceAdvice?.(structuredClone(config), {rules,trackKey:this.options.trackKey,reference:this.ttReference.value as CoachReference,...tip});
+          }); row.append(' ', practice);
+        } advice.append(row);
+      }
       else advice.append(element('p', '目前完整採樣的路段與參考接近，或資料還不足以列出失時；繼續完成有效圈。'));
       this.ttBody.append(advice);
       if (this.ttFocus.value === 'last' && this.ttReference.value === 'last') this.ttBody.append(element('p', '比較圈與參考圈同為上個有效圈，差值為 0；可切換個人最佳參考，或等待目前圈採樣。'));

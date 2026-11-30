@@ -63,6 +63,7 @@ export class PracticeRun {
 }
 
 export function mountPracticeUi(host: HTMLElement, segments: PracticeSegment[], actions: { start: (config: PracticeConfig) => void; retry: () => void; exit: () => void; rewind?: (seconds: 3 | 5) => void }) {
+  const choices = new Map(segments.map(segment => [segment.id, { ...segment }]));
   const panel = document.createElement('details'); panel.className = 'feature-card'; panel.id = 'tt-practice';
   panel.innerHTML = '<summary>彎道／分段練習與飛行圈</summary><p class="sub">獨立練習，不更新 PB、最佳分段、影子、排行榜、錢包或成就。先從目標前約 150 m 加速，再以通過區段起點開始計時；目標僅供本次練習。可倒帶 3／5 秒重練，最多保留最近 10 秒；暫停、完成、重試或退出會清除倒帶。Alt+Z／Alt+X 僅在該鍵未綁定駕駛動作時可用。</p>';
   const select = document.createElement('select'); select.id = 'practice-segment'; select.setAttribute('aria-label', '練習區段');
@@ -77,7 +78,8 @@ export function mountPracticeUi(host: HTMLElement, segments: PracticeSegment[], 
     const target = (input: HTMLInputElement, max: number) => !input.value.trim() ? null : Number.isFinite(+input.value) && +input.value > 0 && +input.value <= max ? +input.value : NaN;
     const targetTime = target(time, 3600), targetExit = target(exit, 400);
     if (Number.isNaN(targetTime) || Number.isNaN(targetExit)) { status.textContent = '請輸入正數目標：秒數最多 3600，出彎速度最多 400 km/h。'; return; }
-    status.textContent = ''; actions.start({ segment: segments.find(s => s.id === select.value)!, flying: flying.checked, targetTime, targetExit });
+    const segment = choices.get(select.value); if (!segment) { status.textContent = '請重新選擇有效區段。'; return; }
+    status.textContent = ''; actions.start({ segment: { ...segment }, flying: flying.checked, targetTime, targetExit });
   });
   panel.append(select, flyingLabel, time, exit, launch, status); host.append(panel);
   const hud = document.createElement('div'); hud.id = 'practice-hud'; hud.hidden = true;
@@ -88,5 +90,18 @@ export function mountPracticeUi(host: HTMLElement, segments: PracticeSegment[], 
   rewind3.textContent = '倒帶 3 秒'; rewind5.textContent = '倒帶 5 秒'; rewind3.disabled = rewind5.disabled = true;
   rewind3.addEventListener('click', () => actions.rewind?.(3)); rewind5.addEventListener('click', () => actions.rewind?.(5));
   retry.addEventListener('click', actions.retry); quit.addEventListener('click', actions.exit); hud.append(text, rewindStatus, rewind3, rewind5, retry, quit); document.body.append(hud);
-  return { panel, hud, text, rewind3, rewind5, rewindStatus };
+  function selectConfig(config: PracticeConfig) {
+    const s = config.segment;
+    if (!s || !s.id || !s.label || ![s.start,s.length].every(Number.isFinite) || s.start < 0 || s.length <= 0 ||
+      config.targetTime !== null && (!Number.isFinite(config.targetTime) || config.targetTime <= 0 || config.targetTime > 3600) ||
+      config.targetExit !== null && (!Number.isFinite(config.targetExit) || config.targetExit <= 0 || config.targetExit > 400)) return false;
+    // One coach slot replaces its previous suggestion; the menu cannot grow per frame/lap.
+    if (!choices.has(s.id) && s.id !== 'coach-segment') return false;
+    choices.set(s.id, { ...s }); let option = [...select.options].find(o => o.value === s.id);
+    if (!option) { option = document.createElement('option'); option.value = s.id; select.append(option); }
+    option.textContent = s.label; select.value = s.id; flying.checked = config.flying;
+    time.value = config.targetTime === null ? '' : String(config.targetTime); exit.value = config.targetExit === null ? '' : String(config.targetExit);
+    status.textContent = '已帶入教練比較路段與實測參考目標；本次獨立練習不更新正式紀錄。'; panel.open = true; return true;
+  }
+  return { panel, hud, text, rewind3, rewind5, rewindStatus, select: selectConfig };
 }

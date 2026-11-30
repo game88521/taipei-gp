@@ -1,3 +1,7 @@
+import {beaconSocialQuery} from './beacon-mode-launch';
+import {PulseReplayRenderGate} from './pulse-replay-render';
+import {PULSE_READABILITY_KEY,parsePulseReadability,type PulseReadability} from './pulse-readability-model';
+import {createPulseReadability,mountPulseReadability} from './pulse-readability';
 import './style.css';
 import {mountExpeditionSocial,mountExpeditionDuty} from './expedition-lazy-city';
 import {mountMeridianTelemetry,type MeridianTelemetryContext} from './meridian-telemetry';
@@ -12,6 +16,7 @@ import {mountExpeditionHud} from './expedition-hud-ui';
 import {mountExpeditionDaily} from './expedition-daily';
 import './voyager-platform.css';
 import {getVoyagerComfort,mountVoyagerComfort} from './voyager-comfort';
+import {prismReduceMotion} from './prism-comfort';
 import './harbor-accessibility.css';
 import {installHarborMobile} from './harbor-mobile';
 import {mountVoyagerOfflinePacks} from './voyager-offline-packs';
@@ -444,6 +449,10 @@ const CAR_Q = new URLSearchParams(location.search).get('car');
 let chosen = vehicleById(CAR_Q ?? (ownedCars().has(save.car ?? '') ? save.car : 'sedan'));
 const pcar = () => playerCars.get(streetVehicle().id)!;
 // 時段天氣（weather.ts）
+const pulseReplayGate=new PulseReplayRenderGate();
+let pulseReadability:PulseReadability={v:1,mode:'standard'},pulseReadabilityRaw:string|null=null;
+try{pulseReadabilityRaw=localStorage.getItem(PULSE_READABILITY_KEY);pulseReadability=parsePulseReadability(JSON.parse(pulseReadabilityRaw??'null'))??pulseReadability;}catch{}
+const pulseNight=createPulseReadability(scene);
 const weather = new Weather(scene, world, Q.level === 'high' ? 3000 : Q.level === 'medium' ? 1800 : 900);
 {
   const FRONT: Record<string, [number, number, number]> = { sedan: [2.35, 0.75, 0.6], taxi: [2.35, 0.75, 0.6], muscle: [2.45, 0.72, 0.68], super: [2.38, 0.58, 0.62], police: [2.35, 0.75, 0.6], pickup: [2.3, 0.75, 0.6], f1: [3.2, 0.35, 0.35] };
@@ -460,6 +469,7 @@ let cycleT = +(new URLSearchParams(location.search).get('cyclet') ?? 0), cycleAc
 let envFor = 'dusk'; // 環境反射目前是照哪個時段做的（開場的 buildEnv() 是黃昏）
 function applyWeather() {
   weather.apply(timeKind, Q.fogFar, bloom, gradePass, cycleT);
+  pulseNight.update(pulseReadability.mode,weather.night);pulseReplayGate.request();
   // 環境反射（PMREM，很花時間）照「基底時段」做：選了雨天／雨夜 → 照雨天的天空；其他時段下雨是漸變，反射沿用原時段的天空，不在下雨當格重做（會卡一下）
   const k = timeKind === 'auto' ? `auto${cycleAt(cycleT).seg}` : timeKind;
   if (k !== envFor) { envFor = k; buildEnv(weather.envSun); } // 很花時間：時段真的變了才重做
@@ -474,6 +484,7 @@ function tickCycle(dt: number) {
   if (cycleAcc > 0.25 || c.seg !== cycleSeg) {
     cycleAcc = 0;
     weather.apply('auto', Q.fogFar, bloom, gradePass, cycleT);
+    pulseNight.update(pulseReadability.mode,weather.night);
     if (traffic) traffic.lightsOn = weather.night;
     if (c.seg !== cycleSeg) { cycleSeg = c.seg; envFor = `auto${c.seg}`; buildEnv(weather.envSun); }
   }
@@ -508,6 +519,7 @@ function gameShortcut(e: KeyboardEvent, allowControl = false) {
 }
 
 addEventListener('resize', () => {
+  pulseReplayGate.request();frontierCityReplay?.invalidate();
   renderer.setSize(innerWidth, innerHeight);
   composer?.setSize(innerWidth, innerHeight);
   camera.aspect = innerWidth / innerHeight;
@@ -605,6 +617,7 @@ mountSoundTools($('sound-tools'), sound);
 const auroraTouch=mountAuroraTouch($('control-settings'),()=>input.release());
 mountOfflineManager($('offline-manager'));
 mountVoyagerOfflinePacks($('voyager-offline-packs'));
+mountPulseReadability($('control-settings'),{get:()=>pulseReadability,set:value=>{try{if(localStorage.getItem(PULSE_READABILITY_KEY)!==pulseReadabilityRaw)return '設定已在其他頁變更，請重新載入。';const raw=JSON.stringify(value);localStorage.setItem(PULSE_READABILITY_KEY,raw);if(localStorage.getItem(PULSE_READABILITY_KEY)!==raw)return false;pulseReadabilityRaw=raw;pulseReadability=value;pulseNight.update(value.mode,weather.night);pulseReplayGate.request();frontierCityReplay?.invalidate();return true;}catch{return false;}}});
 mountVoyagerComfort($('voyager-comfort-host'));
 let performanceScale:number|null=null;
 const expeditionPerformance=mountExpeditionPerformance($('voyager-comfort-host'),'main',{
@@ -1463,7 +1476,7 @@ function updateVisuals(dt: number, visualDt: number | null = dt) {
   camLook.lerp(look, k);
   camera.position.copy(camPos);
   camera.lookAt(camLook);
-  const fov = getVoyagerComfort().fixedFov ? 62 : 62 + Math.min(1, Math.abs(vc.v) / (mode === 'race' ? VMAX : fcar.spec.vmax)) * 14;
+  const fov = getVoyagerComfort().fixedFov || prismReduceMotion() ? 62 : 62 + Math.min(1, Math.abs(vc.v) / (mode === 'race' ? VMAX : fcar.spec.vmax)) * 14;
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = fov; camera.updateProjectionMatrix(); }
   // 車內視角
   const inCar = !summitDuty?.active && camView === 'cockpit' && (state === 'free' || state === 'race' || state === 'countdown') && !CAM;
@@ -1486,7 +1499,7 @@ function updateVisuals(dt: number, visualDt: number | null = dt) {
     if (Math.abs(camera.fov - 72) > 0.05) { camera.fov = 72; camera.updateProjectionMatrix(); }
     cockpit.draw(dt, f1Look || visualVehicle.id === 'f1', weather.rain01, vc.v, vc.steer);
   } else cockpit.hide();
-  if (state === 'menu' && cityReady && !CAM && !VIEW_FRONT && !MENU_CAM_OFF && !getVoyagerComfort().staticMenu) menuCamera(dt);
+  if (state === 'menu' && cityReady && !CAM && !VIEW_FRONT && !MENU_CAM_OFF && !getVoyagerComfort().staticMenu && !prismReduceMotion()) menuCamera(dt);
   if (CAM) { camera.position.set(CAM[0], CAM[1], CAM[2]); camera.lookAt(CAM[3], CAM[4], CAM[5]); }
   if (VIEW_FRONT) { // 截圖檢查車子外型：從左前方斜看
     const sx = Math.cos(vc.h), sz = -Math.sin(vc.h);
@@ -1634,7 +1647,7 @@ function beginCountdown(quali = false) {
 
 // ---------------------------------------------------------------- 選單
 const menu = $('menu'), hud = $('hud');
-racingTools = new RacingToolsUi({ raceHost: $('race-analysis-host'), ttHost: $('tt-coach-host'), trackLength: track.length, trackKey: trackStamp(track), rules: () => field.rules });
+racingTools = new RacingToolsUi({ raceHost: $('race-analysis-host'), ttHost: $('tt-coach-host'), trackLength: track.length, trackKey: trackStamp(track), rules: () => field.rules, practiceAdvice:(config,meta)=>{if(meta.trackKey!==trackStamp(track)||meta.rules!==field.rules||meta.rules!==((new URLSearchParams(location.search).get('rules')??$<HTMLSelectElement>('opt-rules').value)==='2026'?'2026':'classic')||!practiceUi)return;menuTab(practiceUi.panel.closest<HTMLElement>('[data-pane]')?.dataset.pane??'records');if(!practiceUi.select(config))return;for(let e:HTMLElement|null=practiceUi.panel;e;e=e.parentElement)if(e instanceof HTMLDetailsElement)e.open=true;void startPractice(config);} });
 function meridianTelemetryContext():MeridianTelemetryContext|null{return !BOT&&mode==='race'&&raceKind==='tt'&&!qualiRun&&!practiceRun?.active&&!horizonSession&&!gpChallenge?.active?{circuit:CIRCUIT?.id??'taipei',stamp:trackStamp(track),physics:PHYSICS_VERSION,rules:field.rules,car:'f1',assist:opts.assist,length:track.length,throttleModel:'auto-on-unless-braking'}:null;}
 const meridianTelemetry=mountMeridianTelemetry($('tt-coach-host'),{context:meridianTelemetryContext});
 const aiPolicyRow = document.createElement('label'); aiPolicyRow.className = 'q'; aiPolicyRow.textContent = 'AI 並排與扶正規則 ';
@@ -1693,7 +1706,7 @@ async function startPractice(config: PracticeConfig) {
   if (!cityReady || !practiceUi?.panel.getClientRects().length) return;
   await userStart();
   if (intent !== practiceIntent || !practiceUi?.panel.getClientRects().length || menu.classList.contains('hidden')) return;
-  saveSeasonCheckpoint(); abandonTaxi(); sr?.cancel(); stopPolice();
+  saveSeasonCheckpoint(); if(taxiOn()||taxiCheckpointPending||save.taxiJob)abandonTaxi(); sr?.cancel(); stopPolice();
   mode = 'race'; raceKind = 'tt'; hideMenu(); beginCountdown(); launchPractice(config);
 }
 function launchPractice(config: PracticeConfig) {
@@ -2084,7 +2097,7 @@ horizonCity = mountHorizonCity({
 });
 for (const [id, pv] of playerCars) applyAppearance(pv.model, id, save.horizonCity?.appearance[id]);
 nexusWorkshop = mountNexusWorkshop({
-  isCity: !CIRCUIT, scene, car: fcar, input:()=>input.read(), capture:()=>{renderer.render(scene,camera);return renderer.domElement;}, prepare: async () => { await userStart(); return ensureStreetSystems(); },
+  isCity: !CIRCUIT, scene, car: fcar, collider:()=>collider, input:()=>input.read(), capture:()=>{renderer.render(scene,camera);return renderer.domElement;}, prepare: async () => { await userStart(); return ensureStreetSystems(); },
   city: () => cityDataRef, roads: () => roadNet, landmarks: () => landmarks,
   canEnter: () => !expeditionBusy() && !CIRCUIT && !nexusCoop?.active && !nexusCoop?.busy && !summitCityRace?.active && !summitCityRace?.busy && !summitCityRace?.opened && !(typeof summitDuty !== 'undefined' && (summitDuty?.active || summitDuty?.busy || summitDuty?.opened)) && !nexusCoop?.opened && !horizonCity?.opened && !driftChallenge.active && !streetResultOpen() && !taxiOn() && !streetRacing() && !police?.active && !evolutionCity?.active && !horizonSession && state !== 'race' && state !== 'countdown' && state !== 'settling',
   pause, release: () => input.release(), notify: text => toast(text, ''),
@@ -2184,6 +2197,7 @@ mountSummitNavigation({ host: document.querySelector<HTMLElement>('#map-page .ma
 if (new URLSearchParams(location.search).has('duty')) summitDuty.open();
 // Expedition modes borrow a car without writing their position/spec/weather into legacy saves.
 type ExpeditionPose={x:number;z:number;y:number;h:number};
+let orbitLocalRoads:import('./nexus-workshop').WorkshopRoads|null=null;
 let expeditionReturn:{pose:ExpeditionPose;spec:typeof fcar.spec;geometry:typeof fcar.geometry;weather:TimeKind;camera:typeof camView;navigation:NavigationTarget|null}|null=null;
 function restoreExpedition(){
  const old=expeditionReturn;expeditionReturn=null;expeditionVehicleId=null;input.release();
@@ -2207,7 +2221,9 @@ const expeditionInput=()=>{const c=input.read();return{steer:c.steer,throttle:c.
 const expeditionOpen=()=>{input.release();if(state==='free'||state==='race'||state==='countdown')pause();menu.classList.add('hidden');};
 const expeditionClose=()=>{input.release();if(expeditionOwned()){mode='free';state='free';hideMenu();clock.getDelta();queueMicrotask(()=>{if(!expeditionOwned()||state!=='free')return;renderer.domElement.tabIndex=0;renderer.domElement.setAttribute('aria-label','城市駕駛畫面');renderer.domElement.focus({preventScroll:true});});}else{if(state!=='paused')state='menu';showMenu(state==='paused');}};
 const expeditionDriving=()=>state==='free'&&mode==='free'&&!mapOpen&&!document.hidden&&expeditionHud.editor.hidden&&menu.classList.contains('hidden')&&!document.querySelector('.overlay:not(.hidden)');
-expeditionSocial=mountExpeditionSocial({scene,host:$('btn-city-challenges').parentElement!,isCity:!CIRCUIT,car:fcar,collider:()=>collider,input:expeditionInput,
+expeditionSocial=mountExpeditionSocial({scene,camera:()=>camera,host:$('btn-city-challenges').parentElement!,isCity:!CIRCUIT,car:fcar,collider:()=>collider,input:expeditionInput,
+ roads:()=>orbitLocalRoads,
+ prepare:async()=>{await userStart();if(!await ensureStreetSystems())return false;const data=cityDataRef;if(!data)return false;const {WorkshopRoads}=await import('./nexus-workshop');orbitLocalRoads??=new WorkshopRoads(data);return true;},
  canEnter:()=>canEnterExpedition()&&!expeditionDuty?.active&&!expeditionDuty?.busy&&!expeditionDuty?.opened,
  enter:enterExpedition,open:expeditionOpen,close:expeditionClose,left:restoreExpedition,isDriving:expeditionDriving,notify:text=>toast(text,''),vehicle:()=>chosen.id,
  configure:(id,w)=>{expeditionVehicleId=id;timeKind=w==='dry'?'day':w;weather.pick(timeKind,true);applyWeather();},
@@ -2249,7 +2265,7 @@ document.addEventListener('click',event=>{const id=(event.target as Element)?.cl
 },{capture:true});
 addEventListener('pagehide',()=>{frontierCityReplay?.stop();expeditionSocial?.stop();expeditionDuty?.stop();frontierRally?.leave();frontierTandemPractice?.stop();});
 const expeditionQuery=new URLSearchParams(location.search);
-if(expeditionQuery.has('social'))setTimeout(()=>expeditionSocial?.open(expeditionQuery.get('socialMode')==='crown'?'crown':expeditionQuery.get('socialMode')==='convoy'?'convoy':expeditionQuery.get('socialMode')==='chase'?'chase':expeditionQuery.get('socialMode')==='tandem'?'tandem':'cruise'),0);
+if(expeditionQuery.has('social'))setTimeout(()=>expeditionSocial?.open(...beaconSocialQuery(expeditionQuery)),0);
 if(expeditionQuery.has('crew')||expeditionQuery.has('regularity'))setTimeout(()=>expeditionDuty?.open(expeditionQuery.has('regularity')?'rally':'crew'),0);
 if(expeditionQuery.has('rally'))setTimeout(()=>frontierRally?.open(),0);
 if(expeditionQuery.has('tandemPractice'))setTimeout(()=>frontierTandemPractice?.open(),0);
@@ -3341,6 +3357,7 @@ const tvCams: THREE.Vector3[] = [];
   }
 }
 function startReplay() {
+  pulseReplayGate.request();
   state = 'replay';
   updateBrakingAssist();
   replayT = 0;
@@ -3389,6 +3406,7 @@ function endReplay() {
 const replayLoc = new Map<unknown, Locate>();
 function seekReplay(time: number) {
   if (state !== 'replay') return;
+  pulseReplayGate.request();
   replayT = clampReplayTime(time, field.replayLength);
   replaySeeking = true;
   replayLoc.clear();
@@ -3481,12 +3499,13 @@ $('replay-pause').addEventListener('click', () => {
 $('replay-back').addEventListener('click', () => seekReplay(replayT - 5));
 $('replay-forward').addEventListener('click', () => seekReplay(replayT + 5));
 $('replay-seek').addEventListener('input', () => seekReplay(+$<HTMLInputElement>('replay-seek').value));
-$('replay-driver').addEventListener('change', () => replayFrame(0));
-$('replay-camera').addEventListener('change', () => { camCut = 0; replayFrame(0); });
+$('replay-driver').addEventListener('change', () => {pulseReplayGate.request();replayFrame(0);});
+$('replay-camera').addEventListener('change', () => {pulseReplayGate.request();camCut = 0; replayFrame(0);});
 $('replay-speed').addEventListener('click', () => {
   replaySpeed = replaySpeed === 1 ? 2 : replaySpeed === 2 ? 4 : 1;
   $('replay-speed').textContent = replaySpeed === 4 ? '1×' : `${replaySpeed * 2}×`;
 });
+for(const type of ['click','input','change','keydown','visibilitychange'])document.addEventListener(type,()=>{pulseReplayGate.request();frontierCityReplay?.invalidate();},{capture:true});
 const voyagerPhoto = new VoyagerPhoto({
   camera,
   canOpen: () => !expeditionBusy() && (state === 'paused' || state === 'replay') && !summitCityRace?.active && !nexusCoop?.active && !ctxLostNow,
@@ -4599,7 +4618,7 @@ function freeAudio(dt: number) {
   sound.ambience({ city: CIRCUIT ? 0 : inTunnel ? 0.3 : 1, rain: inTunnel ? 0 : Math.max(0, (rl - 0.3) / 0.7), wind: inTunnel ? 0 : rl < 0.3 ? rl / 0.3 : 1 - 0.5 * Math.min(1, (rl - 0.3) / 0.7), tunnel: inTunnel ? 1 : 0 });
 }
 function updateFreeHud(dt: number) {
-  if(expeditionOwned()){$('speed').textContent=String(Math.round(Math.abs(fcar.v)*3.6));$('gear').textContent=fcar.v<-.3?'R':Math.abs(fcar.v)<.3?'N':'D';const route=expeditionSocial?.navInfo()??expeditionDuty?.navInfo()??frontierRally?.navInfo();minimap?.draw(fcar.x,fcar.z,fcar.h,{route:route?.path??null,next:route?.next??null,rivals:[],flags:[],friends:expeditionSocial?.radarInfo()??[]});updateNav(dt);return;}
+  if(expeditionOwned()){$('speed').textContent=String(Math.round(Math.abs(fcar.v)*3.6));$('gear').textContent=fcar.v<-.3?'R':Math.abs(fcar.v)<.3?'N':'D';const route=expeditionSocial?.navInfo()??expeditionDuty?.navInfo()??frontierRally?.navInfo();minimap?.draw(fcar.x,fcar.z,fcar.h,{route:route?.path??null,next:route?.next??null,rivals:[],flags:[],friends:expeditionSocial?.radarInfo()??[],tactical:expeditionSocial?.tacticalInfo()??[]});updateNav(dt);return;}
   if (summitCityRace?.active) { $('speed').textContent = String(Math.round(Math.abs(fcar.v) * 3.6)); $('gear').textContent = fcar.v < -.3 ? 'R' : Math.abs(fcar.v) < .3 ? 'N' : String(carGear(Math.abs(fcar.v)).n); const route = summitCityRace.navInfo(); minimap?.draw(fcar.x, fcar.z, fcar.h, { route: route?.path ?? null, next: route?.next ?? null, rivals: [], flags: [] }); updateNav(dt); return; }
   if (typeof summitDuty !== 'undefined' && summitDuty?.active) { $('speed').textContent = String(Math.round(Math.abs(fcar.v) * 3.6)); $('gear').textContent = fcar.v < -.3 ? 'R' : Math.abs(fcar.v) < .3 ? 'N' : 'D'; const route = summitDuty.navInfo(); minimap?.draw(fcar.x, fcar.z, fcar.h, { route: route?.path ?? null, next: route?.next ?? null, rivals: [], flags: [] }); updateNav(dt); return; }
   nexusWorkshop?.refreshHud();
@@ -4919,6 +4938,7 @@ renderer.setAnimationLoop(() => {
   let dt = Math.min(rawDelta, 0.1);
   const renderNow = performance.now();
   const idle = state === 'menu' || state === 'paused' || mapOpen;
+  expeditionHud.focus.update(!idle&&['race','free','countdown'].includes(state)&&!document.hidden,mode==='free'?fcar.v:car.v);
   const renderLimit = BOT ? 0 : idle ? 30 : frameCapPref === 'unlimited' ? 0 : Number(frameCapPref);
   const drawFrame = framePacer.due(renderNow, renderLimit);
   const drawDt = lastVisualRender == null ? dt : Math.min((renderNow - lastVisualRender) / 1000, 0.1);
@@ -4945,13 +4965,16 @@ renderer.setAnimationLoop(() => {
   weather.stepPicked(dt, applyWeather); // 設定選了雨天／雨夜：雨慢慢下大，不是一選就整組換
   summitCityRace?.frame(renderNow, rawDelta);
   frontierRally?.frame(renderNow,rawDelta);
-  if (state === 'replay') replayFrame(dt); else updateVisuals(dt, visualDt);
+  const gpReplayDraw=state!=='replay'||(drawFrame?pulseReplayGate.sample({playing:!replayPaused,cameraMoving:voyagerPhoto.active,transient:weather.rainLevel>0||timeKind==='auto'}):!replayPaused);
+  if(state!=='replay')pulseReplayGate.request();
+  if (state === 'replay') {if(gpReplayDraw)replayFrame(dt);} else updateVisuals(dt, visualDt);
   nexusCoop?.frame(renderNow, dt);
   summitDuty?.frame(dt);
   expeditionSocial?.frame(dt);
   expeditionDuty?.frame(dt);
   frontierTandemPractice?.frame(dt);
-  frontierCityReplay?.frame(dt);
+  const cityReplayDraw=frontierCityReplay?.frame(dt)??false;
+  if(cityReplayDraw&&!drawFrame)frontierCityReplay?.invalidate();
   if(frontierCityReplay?.active){camera.copy(frontierCityReplay.camera);world.sky.position.copy(camera.position);world.mountains.position.y=-camera.position.y;const picked=frontierCityReplay.weather==='dry'?'day':frontierCityReplay.weather;if(picked!==timeKind){timeKind=picked;weather.pick(timeKind,true);applyWeather();}}
   if (state === 'podium') { podiumFrame(dt); circuitEnv?.crowd.cheer(1); }
   if (visualDt !== null) circuitEnv?.crowd.tick(visualDt, camera.position.x, camera.position.z); // 純畫面隨繪圖上限更新。
@@ -4986,7 +5009,7 @@ renderer.setAnimationLoop(() => {
   }
   tickStats(dt);
   const performanceActive=document.hidden?'hidden' as const:mapOpen?'map' as const:!menu.classList.contains('hidden')?'menu' as const:holdRender||state!=='race'&&state!=='free'?'inactive' as const:true;
-  if (holdRender || !drawFrame) {expeditionPerformance.sample(rawDelta,false,performanceActive,renderer.info);return;}
+  if (holdRender || !drawFrame || state==='replay'&&!gpReplayDraw || frontierCityReplay?.active&&!cityReplayDraw&&weather.rainLevel<=0) {expeditionPerformance.sample(rawDelta,false,performanceActive,renderer.info);return;}
   voyagerPhoto.frame();
   if (voyagerPhoto.active) {world.sky.position.copy(camera.position);world.mountains.position.y=-camera.position.y;}
   // Include all postprocessing passes in this frame's counters. This measures
@@ -5040,7 +5063,7 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator && !BOT) {
 }
 
 // 讓 Chrome 截圖測試或除錯時可以從外部看狀態
-(window as unknown as { __gp: unknown }).__gp = { car, track, renderer, scene, input, damage, fcar, get trains() { return trains; }, get peds() { return peds; }, get stream() { return cityStream; }, sound, get weather() { return weather; }, applyWeather: () => applyWeather(), field, get composer() { return composer; }, get pedzones() { return pedzones; }, camera, get breakables() { return breakables; }, get collider() { return collider; }, drift, step: (dt: number) => step(dt), get state() { return state; }, get qualiRun() { return qualiRun; }, get surface() { return surface; }, get deckPath() { return deckPath; }, get cityData() { return cityDataRef; }, get traffic() { return traffic; }, get police() { return police; }, get sr() { return sr; }, get nav() { return nav; }, setNav: (x: number, z: number, nm?: string) => setNav(x, z, nm), get router() { return router; }, freeStep, updateFreeHud, checkpointTaxi, streetUsesF1, streetVehicle, get taxi() { return taxi; }, driftChallenge, streetSeries, get evolutionCity() { return evolutionCity; }, get horizonCity() { return horizonCity; }, get streetSystemsReady() { return streetSystemsReady; }, sessionLaps, save, playerProgress, get lapTime() { return lapTime; }, get lapValid() { return lapValid; }, get replayT() { return replayT; }, get replayPaused() { return replayPaused; }, get mapOpen() { return mapOpen; } };
+(window as unknown as { __gp: unknown }).__gp = { car, track, renderer, scene, input, damage, fcar, get trains() { return trains; }, get peds() { return peds; }, get stream() { return cityStream; }, sound, get weather() { return weather; }, applyWeather: () => applyWeather(), field, get composer() { return composer; }, get pedzones() { return pedzones; }, camera, get breakables() { return breakables; }, get collider() { return collider; }, drift, step: (dt: number) => step(dt), get state() { return state; }, get qualiRun() { return qualiRun; }, get surface() { return surface; }, get deckPath() { return deckPath; }, get cityData() { return cityDataRef; }, get traffic() { return traffic; }, get police() { return police; }, get sr() { return sr; }, get nav() { return nav; }, setNav: (x: number, z: number, nm?: string) => setNav(x, z, nm), get router() { return router; }, freeStep, updateFreeHud, checkpointTaxi, streetUsesF1, streetVehicle, get taxi() { return taxi; }, driftChallenge, streetSeries, get evolutionCity() { return evolutionCity; }, get horizonCity() { return horizonCity; }, get streetSystemsReady() { return streetSystemsReady; }, sessionLaps, save, playerProgress, get lapTime() { return lapTime; }, get lapValid() { return lapValid; }, get replayT() { return replayT; }, get replayPaused() { return replayPaused; }, pulseReplayGate, pulseNight, get mapOpen() { return mapOpen; } };
 Object.defineProperties((window as unknown as { __gp: object }).__gp, { gpChallenge: { value: gpChallenge }, activeGhost: { get: () => ghostShareUi?.active ?? save.ghost } });
 Object.defineProperties((window as unknown as { __gp: object }).__gp, { practiceRun: { get: () => practiceRun }, practiceRewind: { value: practiceRewind }, horizonSession: { get: () => horizonSession } });
 Object.defineProperty((window as unknown as { __gp: object }).__gp, 'summitDuty', { get: () => summitDuty });

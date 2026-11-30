@@ -42,7 +42,15 @@ export const ATLAS_MODES: readonly AtlasMode[] = [
   { id:'hunt-friends', name:'城市照片尋寶・好友合作', group:'coop', players:'1～4人', devices:'鍵盤／觸控／手把', duration:'三站線索，依找路速度', target:'btn-nexus-workshop', variant:'hunt-friends', keywords:'拍照 路牌 線索 探索' },
   { id:'weekly-cup', name:'每週好友異步盃', group:'online', players:'1～16人（不同時間參賽）', devices:'鍵盤／觸控／手把', duration:'每週三站，截止前可分次挑戰', target:'btn-lantern-weekly', keywords:'異步 排行榜 每週 好友 不同時間 雲端 三站 積分' },
   { id:'ctf', name:'2對2城市搶旗', group:'online', players:'4人', devices:'鍵盤／觸控／手把', duration:'3分鐘', target:'btn-expedition-social', variant:'ctf', keywords:'紅藍 搶旗 護送 基地' },
+  { id:'ctf-practice', name:'城市搶旗 AI 練習', group:'coop', players:'1～2人＋AI補足四台車', devices:'鍵盤／觸控／手把', duration:'短關／最多3分鐘', target:'btn-expedition-social', variant:'ctf-practice', keywords:'搶旗 練習 AI 取旗 護送 防守' },
+  { id:'control', name:'2對2輪轉據點戰', group:'online', players:'4人', devices:'鍵盤／觸控／手把', duration:'3分鐘', target:'btn-expedition-social', variant:'control', keywords:'占領 佔領 據點 紅藍 搶點 輪轉 防守' },
   { id:'branch-story', name:'NG4 分支城市劇情', group:'solo', players:'1人', devices:'鍵盤／觸控／手把', duration:'依劇本，可中途續玩', target:'btn-nexus-workshop', variant:'branch-story', keywords:'二選一 劇情 結局 分支 NG4' },
+  { id:'branch-coop', name:'NG4 好友合作分支劇情', group:'coop', players:'2～4人', devices:'鍵盤／觸控／手把', duration:'依劇本，投票每次最多30秒', target:'btn-nexus-workshop', variant:'branch-coop', keywords:'二選一 投票 劇情 結局 分支 NG4 裝卸 停靠 分工' },
+  { id:'ctf-offline', name:'城市搶旗・離線AI練習', group:'solo', players:'1人＋3台AI', devices:'鍵盤／觸控／手把', duration:'最多3分鐘', target:'btn-expedition-social', variant:'ctf-offline', keywords:'搶旗 真離線 單人 AI 護送 防守 基地' },
+  { id:'orienteer-solo', name:'城市積分定向賽・單人', group:'solo', players:'1人', devices:'鍵盤／觸控／手把', duration:'5分鐘', target:'btn-expedition-social', variant:'orienteer-solo', keywords:'自由站序 分值 積分 探索 規劃 限時返回 終點 離線' },
+  { id:'orienteer', name:'城市積分定向賽・好友', group:'online', players:'2～4人', devices:'鍵盤／觸控／手把', duration:'5分鐘', target:'btn-expedition-social', variant:'orienteer', keywords:'自由站序 分值 積分 探索 規劃 限時返回 終點' },
+  { id:'dispatch', name:'2對2競爭搶單配送', group:'online', players:'4人', devices:'鍵盤／觸控／手把', duration:'5分鐘', target:'btn-expedition-social', variant:'dispatch', keywords:'四人 共享訂單 搶單 配送 運費 隊伍 收入' },
+  {id:'survival-solo',name:'時間補給生存路線',group:'solo',players:'1人',devices:'鍵盤／觸控／手把',duration:'逐段延長，最多12分鐘',target:'btn-expedition-social',variant:'survival-solo',keywords:'單人 真離線 檢查門 加時 補給 生存 固定種子'},
 ];
 export interface AtlasModePreferences { v:1; favorites:string[]; recent:string[] }
 const ids = new Set(ATLAS_MODES.map(m=>m.id));
@@ -56,9 +64,10 @@ export function parseModePreferences(v:unknown):AtlasModePreferences|null {
 export interface AtlasModePlanning { players:number|null; minutes:number|null }
 const single=new Set(['free','taxi','street','gp','weekend','tt','season','drift','city-challenges','passport','school','workshop','duty','tandem-practice','rally','daily','story','hunt-solo','branch-story']);
 export function atlasPlayerRange(mode:AtlasMode):readonly[number,number] {
-  if(single.has(mode.id))return[1,1];
+  if(single.has(mode.id)||['ctf-offline','orienteer-solo','survival-solo'].includes(mode.id))return[1,1];
   if(['split','tandem','navigator'].includes(mode.id))return[2,2];
-  if(['endurance','cup','ctf'].includes(mode.id))return[4,4];
+  if(['endurance','cup','ctf','control','dispatch'].includes(mode.id))return[4,4];
+  if(mode.id==='ctf-practice')return[1,2];
   if(mode.id==='tandem-rotation')return[3,4];
   if(mode.id==='weekly-cup')return[1,16];
   return ['race','cruise','hunt-friends'].includes(mode.id)?[1,4]:[2,4];
@@ -67,7 +76,8 @@ export function atlasPlayerRange(mode:AtlasMode):readonly[number,number] {
 export function atlasPlanningMinutes(mode:AtlasMode,players:number|null):number|null {
   if(['free','tt','passport'].includes(mode.id))return 5; // Player may stop at any time.
   if(['drift','school','tandem-practice'].includes(mode.id))return 5;
-  if(['chase','crown','tandem','ctf'].includes(mode.id))return 5;
+  if(['chase','crown','tandem','ctf','control','ctf-practice','ctf-offline'].includes(mode.id))return 5;
+  if(['orienteer-solo','orienteer','dispatch'].includes(mode.id))return 10;
   if(mode.id==='tandem-rotation')return players===3?10:20;
   if(['navigator','friend-rally','city-race'].includes(mode.id))return 15;
   if(mode.id==='endurance')return 15;

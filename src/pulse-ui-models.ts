@@ -1,0 +1,24 @@
+/** Rex <game88521@gmail.com>. UI derives objectives and dwell solely from authority snapshots. */
+import {ORBIT_DWELL_MS,type OrienteerState,type DispatchState} from '../shared/orbit-city-modes';
+import type {SocialRoom} from '../shared/expedition-social';
+export interface PulseSiteModel{id:string;number:string;shape:'square'|'triangle'|'circle';visited:boolean;progress:number;selected:boolean}
+export function pulseCitySites(state:OrienteerState|DispatchState,slot:number,selected='home'):PulseSiteModel[]{
+ const participant='participants'in state?state.participants.find(p=>p.slot===slot):null;
+ return[{id:'home',points:0},...state.stations].map((s,i)=>{
+  const order='orders'in state?state.orders.find(o=>o.destination===s.id&&o.ownerSlot===slot):null;
+  return{id:s.id,number:i?String(i):'H',shape:i?(s.points===200?'triangle':'circle'):'square',visited:i?!!participant?.visited.includes(s.id)||order?.state==='delivered':!!participant?.returned,progress:Math.max(0,Math.min(1,(participant?.station===s.id?participant.dwellMs:order?.state==='carried'?order.dwellMs:0)/ORBIT_DWELL_MS)),selected:s.id===selected};
+ });
+}
+export interface PulseTaskModel{title:string;target:string;primary:string;secondary:string;progress:number|null;navigateId:string|null;eventKey:string;eventText:string;brief:string}
+export function pulseTaskCard(room:SocialRoom|null,id:string,now:number):PulseTaskModel|null{
+ const self=room?.players.find(p=>p.id===id);if(!room||!self)return null;
+ const left=room.endsAt===null?'準備開始':Math.max(0,Math.ceil((room.endsAt-now)/1000))+'秒';let result:PulseTaskModel|null=null;
+ if(room.survival){const s=room.survival,station=s.checkpoints[s.stage],finished=s.finished;result={title:'補時生存挑戰',target:finished?(s.reason==='complete'?'✓ 已完成所有補給站':'本場已結束'):'補給 '+(s.stage+1)+'／'+s.checkpoints.length+' · '+station?.name,primary:'剩餘 '+(s.timeLeftMs/1000).toFixed(1)+'秒 · 已完成 '+s.stage+' 站',secondary:finished?'種子 '+s.seed+' · 遊玩 '+(s.elapsedMs/1000).toFixed(1)+'秒':'同層低於26km/h停妥0.5秒 · 本站補時 '+(station?.bonusMs??0)/1000+'秒',progress:finished?null:s.dwellMs/500,navigateId:null,eventKey:['survival',room.phase,s.stage,s.finished,s.reason].join(':'),eventText:finished?'生存挑戰結束，完成 '+s.stage+' 站':s.stage?'已通過 '+s.stage+' 站，前往下一個補給站':'生存挑戰開始，前往第一個補給站',brief:''};
+ }else if(room.orienteer){const state=room.orienteer,p=state.participants.find(p=>p.slot===self.slot);if(!p)return null;const raw=p.visited.reduce((n,id)=>n+(state.stations.find(s=>s.id===id)?.points??0),0),next=state.stations.find(s=>!p.visited.includes(s.id)),target=p.station==='home'?state.home:p.station?state.stations.find(s=>s.id===p.station):null,finished=p.returned||state.settled;
+  result={title:'積分定向賽',target:p.returned?'✓ 已回場並鎖定路線':state.settled?'本場已結束':p.station==='home'?'H 中央起終點':target?target.name:next?'自行選站；有分數後記得返回H':'返回H鎖定分數',primary:p.returned?'已結算 '+p.banked+' 分':state.settled?'結算 '+self.points+' 分':'待回場 '+raw+' 分 · '+p.visited.length+'/'+state.stations.length+' 站',secondary:finished?'回場後不能再取分':'回場期限 '+left+' · 同層低於7.2km/h停妥1.2秒',progress:finished?null:p.dwellMs/ORBIT_DWELL_MS,navigateId:finished?null:p.visited.length?'home':next?.id??'home',eventKey:['orienteer',room.phase,p.visited.join(','),p.returned,state.settled].join(':'),eventText:p.returned?'已回到起終點，鎖定 '+p.banked+' 分':state.settled?'定向賽結束，結算 '+self.points+' 分':p.visited.length?'已完成 '+p.visited.length+' 站，目前 '+raw+' 分；期限內返回H才計分':'定向賽開始，自行選站並在期限內返回H',brief:''};
+ }else if(room.dispatch){const state=room.dispatch,order=state.orders.find(o=>o.ownerSlot===self.slot&&o.state==='carried'),last=state.orders.filter(o=>o.ownerSlot===self.slot&&['delivered','expired'].includes(o.state)).at(-1),station=state.stations.find(s=>s.id===order?.destination),finished=room.phase==='finished',team=self.slot%2===0?'紅':'藍';
+  result={title:'搶單配送 · '+team+'隊',target:finished?'本場已結束':order?'送往 '+station?.name:'H 共用倉庫 · 空車可搶單',primary:'▲紅 '+state.scores.red+'：'+state.scores.blue+' ◆藍'+(order?' · 本單 '+order.value+'分':''),secondary:finished?'結算以伺服器結果為準':order?'本單期限 '+Math.max(0,Math.ceil((Number(order.deadlineAt)-now)/1000))+'秒 · 同層低速停妥1.2秒':'比賽剩餘 '+left+' · 在倉庫低於7.2km/h搶單',progress:order?order.dwellMs/ORBIT_DWELL_MS:null,navigateId:finished?null:order?.destination??'home',eventKey:['dispatch',room.phase,order?.id??'',last?.id??'',last?.state??'',state.scores.red,state.scores.blue].join(':'),eventText:finished?'配送結束，紅隊 '+state.scores.red+' 分，藍隊 '+state.scores.blue+' 分':order?'已領取 '+station?.name+' 貨單，請在本單期限內送達':last?.state==='delivered'?'貨單已交付，空車可回倉庫再接單':last?.state==='expired'?'貨單已失效，空車可回倉庫再接單':'空車請回共用倉庫搶單',brief:''};
+ }
+ if(result){if(room.phase==='countdown')result.eventText=result.title+'即將開始，請等待倒數放行';result.progress=result.progress===null?null:Math.max(0,Math.min(1,result.progress));result.brief=result.target+' · '+result.primary+(result.progress!==null&&result.progress>0?' · 停妥 '+Math.floor(result.progress*100)+'%':'')+' · '+result.secondary;}
+ return result;
+}

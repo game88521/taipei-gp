@@ -32,6 +32,7 @@ function serviceWorker(): Plugin {
       for(const output of Object.values(bundle))if(output.type==='chunk'){
         if(output.isEntry&&output.name==='main')packGraphs.set('free',collect(output.fileName,true));
         if(output.name==='nexus-workshop-ui')packGraphs.set('workshop',collect(output.fileName,true));
+        if(output.name==='expedition-social-ui')packGraphs.set('city-games',collect(output.fileName,true));
       }
       const required = new Set<string>();
       const visit = (name: string) => {
@@ -68,8 +69,9 @@ function serviceWorker(): Plugin {
       files.sort();
       const common=files.filter(f=>(!relative(outDir,f).replaceAll('\\','/').startsWith('assets/')||sharedPackAssets.has(relative(outDir,f).replaceAll('\\','/')))&&!/\.(?:html)$/.test(f)&&!f.endsWith('offline-packs.json'));
       const descriptor=(path:string)=>{const bytes=readFileSync(path),url='/'+relative(outDir,path).split('\\').join('/');return {url:url==='/index.html'?'/':url,bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex'),contentType:path.endsWith('.js')?'text/javascript':path.endsWith('.css')?'text/css':path.endsWith('.html')?'text/html':path.endsWith('.json')?'application/json':path.endsWith('.svg')?'image/svg+xml':path.endsWith('.png')?'image/png':path.endsWith('.webmanifest')?'application/manifest+json':'application/octet-stream'};};
-      const packs=['free','workshop'].map(id=>{const graph=new Set([...(packGraphs.get('free')??[]),...(id==='workshop'?packGraphs.get('workshop')??[]:[])]);if(!graph.size||id==='workshop'&&!packGraphs.has('workshop'))throw Error('離線玩法模組圖不完整');return {id,name:id==='free'?'自由駕駛完整城市':'單人工坊與完整城市',files:[...new Set([...common,join(outDir,'index.html'),...Array.from(graph,n=>join(outDir,n))])].sort().map(descriptor)};});
-      const packPath=join(outDir,'data/offline-packs.json');writeFileSync(packPath,JSON.stringify({v:1,packs}));files.push(packPath);files.sort();
+      const packNames:Record<string,string>={free:'自由駕駛完整城市',workshop:'單人工坊與完整城市',ctf:'離線 AI 搶旗與完整城市',orienteer:'離線積分定向與完整城市',survival:'時間補給生存路線與完整城市'};
+      const packs=Object.keys(packNames).map(id=>{const extra=id==='workshop'?'workshop':id==='free'?null:'city-games',graph=new Set([...(packGraphs.get('free')??[]),...(extra?packGraphs.get(extra)??[]:[])]);if(!graph.size||extra&&!packGraphs.has(extra))throw Error('離線玩法模組圖不完整');return {id,name:packNames[id],files:[...new Set([...common,join(outDir,'index.html'),...Array.from(graph,n=>join(outDir,n))])].sort().map(descriptor)};});
+      const packPath=join(outDir,'data/offline-packs.json');writeFileSync(packPath,JSON.stringify({v:2,packs}));files.push(packPath);files.sort();
       const hash = createHash('sha256');
       const template = readFileSync(resolve(__dirname, 'src/sw-template.js'), 'utf8');
       hash.update(template);

@@ -1,0 +1,10 @@
+#prism-story-panel { margin-top: 16px; border: 1px solid #6fa5bb; border-radius: 12px; padding: 12px; }
+#prism-story-panel input, #prism-story-panel textarea { min-height: 44px; max-width: 100%; box-sizing: border-box; }
+#prism-story-panel textarea { display: block; width: 100%; margin: 10px 0; }
+#prism-story-panel button, #prism-story-hud button { min-height: 44px; margin: 4px; touch-action: manipulation; }
+#prism-story-hud { position: fixed; z-index: 40; top: max(84px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left)); width: min(470px, calc(100vw - 24px)); max-height: calc(100dvh - 108px); overflow: auto; box-sizing: border-box; padding: 12px; border: 1px solid #85d9ee; border-radius: 12px; background: #071522f2; color: #fff; }
+#prism-story-progress { white-space: pre-line; line-height: 1.55; }
+#prism-story-votes { display: grid; gap: 8px; }
+#prism-story-votes button[aria-pressed="true"] { border: 3px solid #b4f1c9; font-weight: 700; }
+#prism-story-work { user-select: none; -webkit-user-select: none; touch-action: none; }
+@media (max-height: 500px) { #prism-story-hud { top: max(12px, env(safe-area-inset-top)); max-height: calc(100dvh - 24px); width: min(410px, calc(100vw - 24px)); } }

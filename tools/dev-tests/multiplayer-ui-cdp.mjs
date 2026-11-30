@@ -14,16 +14,16 @@ export class CdpConnection {
         this.pending.delete(message.id); clearTimeout(pending.timer);
         pending.command.completedAt = new Date().toISOString();
         if (message.error) pending.reject(new Error(`${label}: ${JSON.stringify(message.error)}`)); else pending.resolve(message.result);
-      } else for (const handler of this.handlers.get(message.method) ?? []) Promise.resolve(handler(message.params)).catch(error => { if (!this.closing) report.exceptions.push({ page: label, event: message.method, error: String(error) }); });
+      } else for (const handler of this.handlers.get(message.method) ?? []) Promise.resolve(handler(message.params, message.sessionId)).catch(error => { if (!this.closing) report.exceptions.push({ page: label, event: message.method, error: String(error) }); });
     };
     this.ws.onclose = () => { for (const pending of this.pending.values()) { clearTimeout(pending.timer); pending.reject(new Error(`${label}: CDP disconnected`)); } this.pending.clear(); };
   }
   on(name, handler) { const handlers = this.handlers.get(name) ?? []; handlers.push(handler); this.handlers.set(name, handlers); }
-  async send(method, params = {}, logParams = params) {
+  async send(method, params = {}, logParams = params, sessionId) {
     await this.opened;
     return new Promise((resolve, reject) => {
       const id = ++this.sequence, startedAt = new Date().toISOString();
-      const command = { label: this.label, id, method, startedAt, params: logParams };
+      const command = { label: this.label, id, method, startedAt, params: logParams, ...(sessionId ? {sessionId} : {}) };
       (this.report.lastCdpCommands ??= {})[this.label] = command;
       const timer = setTimeout(() => {
         this.pending.delete(id);
@@ -31,7 +31,7 @@ export class CdpConnection {
         (this.report.cdpTimeouts ??= []).push(command);
         reject(new Error(`${this.label}: ${method} timeout${params.expression ? `: ${params.expression}` : ''}`));
       }, 30000);
-      this.pending.set(id, { resolve, reject, timer, command }); this.ws.send(JSON.stringify({ id, method, params }));
+      this.pending.set(id, { resolve, reject, timer, command }); this.ws.send(JSON.stringify({ id, method, params, ...(sessionId ? {sessionId} : {}) }));
     });
   }
   async evaluate(expression) {

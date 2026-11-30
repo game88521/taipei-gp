@@ -85,6 +85,21 @@ async function navigation(request) {
   return (await (await caches.open(CACHE)).match('/')) || Response.error();
 }
 
+const hashedAsset = (url) => /^\/assets\/[^/]+-[\w-]+\.(js|css)$/.test(url.pathname);
+const variesOnlyByOrigin = (response) => {
+  const fields = (response.headers.get('Vary') || '').split(',').map((field) => field.trim().toLowerCase()).filter(Boolean);
+  return fields.length > 0 && fields.every((field) => field === 'origin');
+};
+async function matchCached(cache, request, url) {
+  const hit = await cache.match(request, { ignoreSearch: true });
+  if (hit || !hashedAsset(url)) return hit;
+  // 預取與離線包以 URL 字串存入；模組及 crossorigin 樣式的真實 Request
+  // 另有 Origin。僅同源雜湊程式／樣式且只 Vary: Origin 時讀相同 URL key；
+  // 其他 Vary、一般資料及 API 都保留原本 Request 的比對語意。
+  const canonical = await cache.match(url.href, { ignoreSearch: true });
+  return canonical && variesOnlyByOrigin(canonical) ? canonical : undefined;
+}
+
 self.addEventListener('fetch', (e) => {
   const request = e.request, url = new URL(request.url);
   if (request.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith('/api/')) return;
@@ -93,18 +108,21 @@ self.addEventListener('fetch', (e) => {
   if (request.mode === 'navigate') { e.respondWith(navigation(request)); return; }
   e.respondWith((async () => {
     const current = await caches.open(CACHE);
-    const hit = await current.match(request, { ignoreSearch: true });
+    const hit = await matchCached(current, request, url);
     if (hit) return hit;
     // 只有雜湊資產可跨版查找；地圖等固定網址只能讀本版，避免新舊資料混搭。
-    if (/^\/assets\/[^/]+-[\w-]+\.(js|css)$/.test(url.pathname)) {
+    if (hashedAsset(url)) {
       for (const key of (await caches.keys()).reverse()) {
         if (!key.startsWith(PREFIX) || key === CACHE) continue;
-        const previous = await (await caches.open(key)).match(request, { ignoreSearch: true });
+        const previous = await matchCached(await caches.open(key), request, url);
         if (previous) return previous;
       }
     }
     const response = await fetch(request);
-    if (response.ok) e.waitUntil(current.put(request, response.clone()).catch(() => {}));
+    if (response.ok) {
+      const key = hashedAsset(url) && variesOnlyByOrigin(response) ? url.href : request;
+      e.waitUntil(current.put(key, response.clone()).catch(() => {}));
+    }
     return response;
   })());
 });

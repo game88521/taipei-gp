@@ -1,0 +1,26 @@
+/** Rex <game88521@gmail.com>. Continuous counters are visual; live speech is reserved for discrete events. */
+import type {PulseTaskModel} from './pulse-ui-models';
+import type {PulseTeamSignal,PulseSignalKind} from '../shared/pulse-team-signals';
+import './pulse-ui.css';
+const el=<K extends keyof HTMLElementTagNameMap>(tag:K,text='')=>{const e=document.createElement(tag);e.textContent=text;return e;};
+export function createPulseAnnouncer(host:HTMLElement){
+ const region=el('p');region.className='pulse-sr-only';region.setAttribute('role','status');region.setAttribute('aria-live','polite');region.setAttribute('aria-atomic','true');host.append(region);let run='',seen=new Set<string>();
+ return{region,reset(key:string){if(run===key)return;run=key;seen=new Set();region.textContent='';},announce(key:string,text:string){if(!key||!text||seen.has(key))return false;seen.add(key);if(seen.size>128)seen.delete(seen.values().next().value!);region.textContent=text;return true;},dispose(){region.remove();seen.clear();}};
+}
+export function mountPulseTaskHud(host:HTMLElement,navigate:(id:string)=>void){
+ const root=el('section');root.className='pulse-task-card';root.id='pulse-task-card';root.hidden=true;root.setAttribute('aria-label','目前任務');const title=el('strong'),target=el('p'),primary=el('p'),secondary=el('p'),progress=el('progress'),go=el('button','導航此目標');progress.max=1;progress.setAttribute('aria-label','伺服器確認的停妥進度');go.type='button';go.id='pulse-task-navigate';let model:PulseTaskModel|null=null;go.onclick=()=>{if(model?.navigateId)navigate(model.navigateId);};root.append(title,target,primary,secondary,progress,go);host.append(root);
+ return{root,update(next:PulseTaskModel|null){model=next;root.hidden=!next;if(!next)return;title.textContent=next.title;target.textContent=next.target;primary.textContent=next.primary;secondary.textContent=next.secondary;progress.hidden=next.progress===null;progress.value=next.progress??0;progress.setAttribute('aria-valuetext',Math.floor((next.progress??0)*100)+'%');go.hidden=!next.navigateId;},dispose(){root.remove();}};
+}
+export interface PulseSignalTarget{id:string;label:string;kinds:PulseSignalKind[]}
+export interface PulseSignalUiState{runKey:string;supported:boolean;enabled:boolean;slot:number;now:number;signals:PulseTeamSignal[];targets:PulseSignalTarget[]}
+export function mountPulseTeamSignals(host:HTMLElement,hooks:{send:(kind:PulseSignalKind,targetId:string)=>boolean;ack:(id:string)=>boolean}){
+ const root=el('section');root.className='pulse-team-signals';root.hidden=true;const title=el('h3','隊內快捷訊號'),note=el('p','同隊可見 · 每2秒一則 · 8秒後消失；護送訊號只顯示席位，不傳送車輛位置。'),target=el('select'),label=el('label','公開目標 '),controls=el('div'),list=el('ul'),status=el('p');target.setAttribute('aria-label','隊內訊號的公開目標');status.setAttribute('role','status');label.append(target);root.append(title,note,label,controls,list,status);host.append(root);const announcer=createPulseAnnouncer(root),buttons=new Map<PulseSignalKind,HTMLButtonElement>();let state:PulseSignalUiState={runKey:'',supported:false,enabled:false,slot:-1,now:0,signals:[],targets:[]},targetsKey='',rowsKey='',localLast=-Infinity;
+ for(const[kind,text]of[['defend','防守'],['escort','護送我'],['claim','我來處理'],['goto','前往這裡']] as const){const b=el('button',text);b.type='button';b.dataset.signalKind=kind;b.onclick=()=>{const id=kind==='escort'?'self':target.value;if(hooks.send(kind,id)){localLast=state.now;status.textContent='訊號已送出，等待隊友回覆。';}else status.textContent='目前無法送出，請確認連線、操控與目標。';};buttons.set(kind,b);controls.append(b);}
+ function update(next:PulseSignalUiState){if(next.runKey!==state.runKey){localLast=-Infinity;rowsKey='';status.textContent='';announcer.reset(next.runKey);}state=next;root.hidden=!next.supported;if(root.hidden){list.replaceChildren();return;}
+  const key=JSON.stringify(next.targets);if(key!==targetsKey){targetsKey=key;const old=target.value;target.replaceChildren();for(const t of next.targets){const option=el('option',t.label);option.value=t.id;target.append(option);}if(next.targets.some(t=>t.id===old))target.value=old;}
+  target.disabled=!next.enabled;const selected=next.targets.find(t=>t.id===target.value);for(const[kind,b]of buttons)b.disabled=!next.enabled||next.now-localLast<2000||kind!=='escort'&&!selected?.kinds.includes(kind);
+  const active=next.signals.filter(s=>s.expiresAt>next.now),rowKey=JSON.stringify([active.map(s=>[s.id,s.acknowledged]),next.enabled,next.slot]);if(rowKey===rowsKey)return;rowsKey=rowKey;list.replaceChildren();for(const s of active){const row=el('li','席位'+(s.senderSlot+1)+' · '+s.label+' · '+(s.acknowledged.length?'已收到回覆 '+s.acknowledged.map(n=>n+1).join('、'):'等候回覆'));row.dataset.signalId=s.id;if(s.senderSlot!==next.slot){const ack=el('button',s.acknowledged.includes(next.slot)?'✓ 已回覆收到':'收到');ack.type='button';ack.disabled=!next.enabled||s.acknowledged.includes(next.slot);ack.onclick=()=>{if(!hooks.ack(s.id))status.textContent='訊號可能已到期，請確認連線。';};row.append(ack);announcer.announce('signal:'+s.id,'席位'+(s.senderSlot+1)+'：'+s.label);}else if(s.acknowledged.length)announcer.announce('ack:'+s.id+':'+s.acknowledged.join(','),'隊友已回覆收到你的訊號');list.append(row);}
+ }
+ target.onchange=()=>update(state);
+ return{root,update,dispose(){announcer.dispose();root.remove();}};
+}

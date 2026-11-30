@@ -1,3 +1,8 @@
+import {ORIENTEER_VERSION,DISPATCH_VERSION} from '../shared/orbit-city-modes.ts';
+import {PRISM_STORY_VERSION} from '../shared/prism-story-coop.ts';
+import {CTF_VERSION} from '../shared/lantern-ctf.ts';
+import {CTF_PRACTICE_VERSION,CTF_REPLAY_VERSION,CONTROL_VERSION} from '../shared/prism-city-modes.ts';
+import {HARBOR_NETWORK_VERSION} from '../shared/harbor-network-pause.ts';
 // Rex <game88521@gmail.com>
 import {MERIDIAN_ROTATION_VERSION} from '../shared/meridian-social.ts';
 import {MERIDIAN_NAVIGATOR_VERSION} from '../shared/meridian-navigator.ts';
@@ -33,6 +38,6 @@ export function createDiagnostics(allowed, now = Date.now) {
     let window = requests.get(address);
     if (!window) { if (requests.size >= 1024) requests.delete(requests.keys().next().value); window = { at, count: 0 }; requests.set(address, window); }
     if (++window.count > 30) { res.setHeader('Retry-After', String(Math.max(1, Math.ceil((60_000 - at + window.at) / 1000)))); return send(429, { error: 'RATE_LIMITED' }); }
-    return send(200, { schema: 1, status: 'ok', originAllowed: allowed.has(origin), protocol: { version: PROTOCOL_VERSION, physics: PHYSICS_VERSION, catalogStamp: CATALOG_STAMP, coopVersion: COOP_VERSION, cityRaceVersion: CITY_RACE_VERSION }, capabilities: { odysseyDiagnostics: true,rotationVersion:MERIDIAN_ROTATION_VERSION,navigatorVersion:MERIDIAN_NAVIGATOR_VERSION,meridianCityVersion:MERIDIAN_CITY_VERSION,meridianRacingVersion:MERIDIAN_RACING_VERSION,meridianCheckpointVersion:MERIDIAN_CHECKPOINT_VERSION,partyVersion:PARTY_VERSION,crewTeamVersion:CREW_TEAM_VERSION,auroraCupVersion:AURORA_CUP_VERSION,auroraRallyVersion:AURORA_RALLY_VERSION, socialVersion:SOCIAL_VERSION,dutyVersion:EXPEDITION_DUTY_VERSION,cityReplayVersion:CITY_REPLAY_VERSION,autoResumeVersion:CITY_AUTO_RESUME_VERSION,convoyVersion:CONVOY_VERSION,crownVersion:CROWN_VERSION,rallyVersion:FRONTIER_RALLY_VERSION,dutyMissionsVersion:DUTY_MISSIONS_VERSION } });
+    return send(200, { schema: 1, status: 'ok', originAllowed: allowed.has(origin), protocol: { version: PROTOCOL_VERSION, physics: PHYSICS_VERSION, catalogStamp: CATALOG_STAMP, coopVersion: COOP_VERSION, cityRaceVersion: CITY_RACE_VERSION }, capabilities: { odysseyDiagnostics: true,orienteerVersion:ORIENTEER_VERSION,dispatchVersion:DISPATCH_VERSION,storyVersion:PRISM_STORY_VERSION,ctfPracticeVersion:CTF_PRACTICE_VERSION,ctfReplayVersion:CTF_REPLAY_VERSION,controlVersion:CONTROL_VERSION,ctfVersion:CTF_VERSION,networkPauseVersion:HARBOR_NETWORK_VERSION,rotationVersion:MERIDIAN_ROTATION_VERSION,navigatorVersion:MERIDIAN_NAVIGATOR_VERSION,meridianCityVersion:MERIDIAN_CITY_VERSION,meridianRacingVersion:MERIDIAN_RACING_VERSION,meridianCheckpointVersion:MERIDIAN_CHECKPOINT_VERSION,partyVersion:PARTY_VERSION,crewTeamVersion:CREW_TEAM_VERSION,auroraCupVersion:AURORA_CUP_VERSION,auroraRallyVersion:AURORA_RALLY_VERSION, socialVersion:SOCIAL_VERSION,dutyVersion:EXPEDITION_DUTY_VERSION,cityReplayVersion:CITY_REPLAY_VERSION,autoResumeVersion:CITY_AUTO_RESUME_VERSION,convoyVersion:CONVOY_VERSION,crownVersion:CROWN_VERSION,rallyVersion:FRONTIER_RALLY_VERSION,dutyMissionsVersion:DUTY_MISSIONS_VERSION } });
   };
 }

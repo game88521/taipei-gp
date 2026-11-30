@@ -1,6 +1,7 @@
 import './atlas-platform.css';
 import {ATLAS_MODES,ATLAS_MODE_KEY,parseModePreferences,findAtlasModes,atlasBudgetLabel,type AtlasModePreferences,type AtlasModePlanning} from './atlas-modes';
 import {beaconModeHref,launchBeaconMode,cancelBeaconModeLaunch} from './beacon-mode-launch';
+import {appendOrbitModeCard} from './orbit-mode-cards';
 export interface AtlasPlatformHooks {flush():boolean;parseMain(text:string):{ok:boolean;dropped?:string[]};beginRestore():{finish(success:boolean,rollbackComplete:boolean):void}|null;openCityChallenges(section?:string):Promise<boolean>}
 const make=<K extends keyof HTMLElementTagNameMap>(tag:K,text='',id='')=>{const e=document.createElement(tag);e.textContent=text;if(id)e.id=id;return e;};
 export function mountAtlasPlatform(h:AtlasPlatformHooks) {
@@ -19,7 +20,7 @@ export function mountAtlasPlatform(h:AtlasPlatformHooks) {
   const remember=(id:string)=>{prefs.recent=[id,...prefs.recent.filter(old=>old!==id)].slice(0,8);persist();render();};
   cancel.onclick=()=>{if(forwarding instanceof HTMLElement)cancelBeaconModeLaunch(forwarding);};
   function render(){list.replaceChildren();const rows=findAtlasModes(query.value,group.value,prefs,planning());status.textContent=`${rows.length}種玩法${people.value?'符合'+people.value+'人條件':''}${minutes.value?'；時間規劃約'+minutes.value+'分鐘，實際依設定':''}${group.value==='recent'?'；依最近開啟順序':''}${blocked?'；收藏暫留本頁，原資料未覆寫。':''}`;
-    for(const m of rows){const row=make('div');row.className='atlas-mode-row';const launch=make('button','','atlas-launch-'+m.id);launch.type='button';launch.className='atlas-launch';launch.disabled=opening;launch.append(make('strong',m.name),make('small',`${m.players} · ${m.duration} · ${m.devices}`));launch.onclick=async()=>{
+    for(const m of rows){const row=make('div');row.className='atlas-mode-row';const launch=make('button','','atlas-launch-'+m.id);launch.type='button';launch.className='atlas-launch';launch.disabled=opening;const copy=appendOrbitModeCard(launch,m);copy.append(make('small',`${m.players} · ${m.duration} · ${m.devices}`));launch.onclick=async()=>{
       if(opening)return;
       const target=document.getElementById(m.target) as HTMLButtonElement|HTMLAnchorElement|null;
       if(!target||target instanceof HTMLButtonElement&&target.disabled){status.textContent='這個模式還在準備，請稍後重試。';return;}
@@ -37,7 +38,7 @@ export function mountAtlasPlatform(h:AtlasPlatformHooks) {
   const backup=make('details','','atlas-backup-tools');backup.className='feature-card atlas-tools';backup.append(make('summary','全模式整包備份與還原'));const load=make('button','開啟整包備份工具','atlas-backup-open');load.type='button';const body=make('div','','atlas-backup-body');backup.append(load,body);document.getElementById('bk-save')?.closest('section')?.append(backup);
   load.onclick=async()=>{load.disabled=true;try{const m=await import('./atlas-backup-ui');m.mountAtlasBackup(body,h);load.remove();}catch{load.disabled=false;load.textContent='載入失敗，按此重試';}};
   const cloud=make('details','','lantern-cloud-tools');cloud.className='feature-card atlas-tools';cloud.append(make('summary','跨裝置雲端存檔'));const cloudOpen=make('button','開啟個人同步帳戶','lantern-cloud-open');cloudOpen.type='button';const cloudHost=make('div','','lantern-cloud-body');cloud.append(cloudOpen,cloudHost);backup.after(cloud);
-  cloudOpen.onclick=async()=>{cloudOpen.disabled=true;try{const m=await import('./lantern-cloud-ui');m.mountLanternCloud(cloudHost,h,async value=>{const b=await import('./atlas-backup-ui');await b.previewAtlasCloudBackup(body,h,value);load.remove();backup.open=true;body.scrollIntoView({block:'start'});});cloudOpen.remove();}catch{cloudOpen.disabled=false;cloudOpen.textContent='載入失敗，按此重試';}};
+  cloudOpen.onclick=async()=>{cloudOpen.disabled=true;try{const m=await import('./lantern-cloud-ui');m.mountLanternCloud(cloudHost,h,async(value,current=()=>true)=>{if(!current())return;const b=await import('./atlas-backup-ui');if(!current())return;await b.previewAtlasCloudBackup(body,h,value,current);if(!current())return;load.remove();backup.open=true;body.scrollIntoView({block:'start'});});cloudOpen.remove();}catch{cloudOpen.disabled=false;cloudOpen.textContent='載入失敗，按此重試';}};
   const weekly=make('details','','lantern-weekly-tools');weekly.className='feature-card atlas-tools';weekly.append(make('summary','每週好友異步盃'));const weeklyOpen=make('button','開啟本週好友盃','lantern-weekly-open');weeklyOpen.type='button';const weeklyHost=make('div','','lantern-weekly-body');weekly.append(weeklyOpen,weeklyHost);box.after(weekly);
   weeklyOpen.onclick=async()=>{weeklyOpen.disabled=true;try{const m=await import('./lantern-weekly-ui');m.mountLanternWeekly(weeklyHost,()=>{cloud.open=true;cloudOpen.click();cloud.scrollIntoView({block:'start'});});weeklyOpen.remove();}catch{weeklyOpen.disabled=false;weeklyOpen.textContent='載入失敗，按此重試';}};
   const weeklyLaunch=make('button','每週好友異步盃','btn-lantern-weekly');weeklyLaunch.type='button';weeklyLaunch.className='ghost-btn';weeklyLaunch.onclick=()=>{weekly.open=true;if(!weeklyHost.childElementCount)weeklyOpen.click();weekly.scrollIntoView({block:'start'});};host.append(weeklyLaunch);

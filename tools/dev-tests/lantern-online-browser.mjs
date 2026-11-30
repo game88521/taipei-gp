@@ -5,7 +5,7 @@ import {startLanternApi} from './lantern-api-harness.mjs';
 const PRIVATE_KEY='taipei-gp-lantern-private-sync-v1';
 const files=['src/lantern-cloud-ui.ts','src/lantern-cloud-client.ts','src/lantern-weekly-ui.ts','src/lantern-weekly-run.ts','src/leaderboard-ui.ts','src/lantern-online.css','src/atlas-platform.ts','api/cloud.js','api/weekly.js','api/leaderboard.js','server/lantern-persistence.mjs','shared/lantern-weekly.ts'];
 let api,error;const requests=[];
-const h=new FrontierBrowserHarness('lantern-online-browser',new URL(import.meta.url),files,{server:{autoTick:false},interceptRequest:async(page,{requestId,request})=>{
+const h=new FrontierBrowserHarness('lantern-online-browser',new URL(import.meta.url),files,{server:{autoTick:false},interceptPatterns:['cloud','weekly','leaderboard'].map(path=>({urlPattern:ORIGIN+'/api/'+path+'*'})),interceptRequest:async(page,{requestId,request})=>{
  const url=new URL(request.url);if(url.origin!==ORIGIN||!['/api/cloud','/api/weekly','/api/leaderboard'].includes(url.pathname))return false;
  const headers={};for(const[key,value]of Object.entries(request.headers))if(['content-type','authorization','x-sync-account','idempotency-key'].includes(key.toLowerCase()))headers[key]=value;
  const reply=await fetch(api.origin+url.pathname+url.search,{method:request.method,headers,...request.postData===undefined?{}:{body:request.postData}}),body=await reply.text();
@@ -53,9 +53,13 @@ try{
   await press(p,'lantern-cloud-remember');return{invalidCodeSent:0,upstream503RetainedAccount:true,storageDeniedRetainedAccount:true,upstreamDetailsLeaked:false};
  });
  await h.test('跨頁帳戶storage事件清掉舊預覽與上傳同意，不向新帳戶寫入舊資料',async()=>{
-  await p.evaluate('void(document.getElementById("lantern-cloud-code").value=__lanternCodeA)');await click(p,'lantern-cloud-link');await p.until('!document.getElementById("lantern-cloud-link").disabled&&document.getElementById("lantern-cloud-summary").children.length>0');await press(p,'lantern-cloud-consent');assert.equal(await p.evaluate('document.getElementById("lantern-cloud-upload").disabled'),false);
+   await p.evaluate('void(document.getElementById("lantern-cloud-code").value=__lanternCodeA)');await click(p,'lantern-cloud-link');await p.until('!document.getElementById("lantern-cloud-link").disabled&&document.getElementById("lantern-cloud-summary").children.length>0');
+   // Linking verifies the account; uploading additionally requires an explicit current comparison.
+   await click(p,'prism-cloud-compare-button');await p.until('!document.getElementById("prism-cloud-comparison").hidden&&!document.getElementById("prism-cloud-compare-button").disabled&&!document.getElementById("lantern-cloud-consent").disabled');assert.equal(await p.evaluate('document.getElementById("lantern-cloud-consent").checked'),false);
+   await press(p,'lantern-cloud-consent');assert.equal(await p.evaluate('document.getElementById("lantern-cloud-upload").disabled'),false);
   const puts=requests.filter(r=>r.path==='/api/cloud'&&r.method==='PUT').length;
   await p.evaluate(`localStorage.setItem(__lanternPrivateKey,JSON.stringify(__lanternCredB));dispatchEvent(new StorageEvent('storage',{key:__lanternPrivateKey,storageArea:localStorage}));`);
+  const hiddenReplays=await p.evaluate(`(()=>{const e=document.getElementById('prism-cloud-replays');return{hidden:e.hidden,display:getComputedStyle(e).display,rects:e.getClientRects().length};})()`);assert.deepEqual(hiddenReplays,{hidden:true,display:'none',rects:0});h.report.accountChangedReplayVisibility=hiddenReplays;
   const cleared=await p.evaluate(`({accountB:JSON.parse(localStorage.getItem(__lanternPrivateKey)).accountId===__lanternCredB.accountId,consent:document.getElementById('lantern-cloud-consent').checked,summary:document.getElementById('lantern-cloud-summary').children.length,uploadDisabled:document.getElementById('lantern-cloud-upload').disabled,previewDisabled:document.getElementById('lantern-cloud-preview').disabled})`);assert.deepEqual(cleared,{accountB:true,consent:false,summary:0,uploadDisabled:true,previewDisabled:true});await p.evaluate('document.getElementById("lantern-cloud-upload").click()');assert.equal(requests.filter(r=>r.path==='/api/cloud'&&r.method==='PUT').length,puts);
   await click(p,'lantern-cloud-read');await p.until('document.getElementById("lantern-cloud-summary").children.length>0&&!document.getElementById("lantern-cloud-read").disabled');assert.equal(await p.evaluate('document.querySelector("#lantern-cloud-summary dd").textContent'),'0');assert.equal(await p.evaluate(protectedSave+'===__lanternProfileBefore'),true);return{accountChanged:true,staleSummaryCleared:true,consentReset:true,crossAccountPuts:0,newAccountRevision:0};
  });

@@ -49,3 +49,20 @@ tools/dev-tests/lantern-*-evidence-*/
 tools/dev-tests/lantern-*-failure*.json
 tools/dev-tests/lantern-validation-*/
 tools/.lantern-manifest-*.mjs
+
+# Prism 本機驗證與獨立瀏覽器資料
+tools/dev-tests/prism-*-evidence-*/
+tools/dev-tests/prism-validation-*/
+tools/dev-tests/prism-*-failure*.json
+tools/dev-tests/prism-*-debug-*.json
+.prism-local-browser-profile/
+
+# Orbit／Pulse 本機驗證原始紀錄與獨立瀏覽器資料
+tools/dev-tests/orbit-*-evidence-*/
+tools/dev-tests/orbit-validation-*/
+tools/dev-tests/orbit-*-failure*.json
+tools/dev-tests/pulse-*-evidence-*/
+tools/dev-tests/pulse-validation-*/
+tools/dev-tests/pulse-*-failure*.json
+.orbit-local-browser-profile/
+.pulse-local-browser-profile/

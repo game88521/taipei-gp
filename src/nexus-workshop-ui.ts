@@ -1,9 +1,10 @@
 import {mountMeridianCity} from './meridian-city-ui';
+import {mountPrismStory} from './prism-story-ui';
 import {beaconWorkshopSection,finishBeaconModeLaunch,focusBeaconSection,type BeaconWorkshopSection} from './beacon-mode-launch';
 import { mountAuroraStory } from './aurora-story-ui';
 import * as THREE from 'three';
 import { BigMap } from './bigmap';
-import type { CityData, RoadNet } from './citydata';
+import type { CityData, RoadNet, Collider } from './citydata';
 import type { Landmark } from './decor';
 import type { FreeCar } from './freecar';
 import { ROAD_Y } from './surface';
@@ -15,6 +16,7 @@ import { WorkshopGhostLibrary, WorkshopGhostRecorder, parseWorkshopGhost, ghostC
 interface WorkshopHooks {
   isCity: boolean;
   capture?(): HTMLCanvasElement;
+  collider?(): Collider | null;
   input?(): {steer:number;throttle:boolean;brake:boolean;handbrake:boolean};
   scene: THREE.Scene; car: FreeCar;
   prepare(): Promise<boolean>; city(): CityData | null; roads(): RoadNet | null; landmarks(): Landmark[];
@@ -43,6 +45,7 @@ export function mountNexusWorkshop(h: WorkshopHooks) {
   let anchors: number[] = [], currentRoute: WorkshopRoute | null = null, routeError = '', run: WorkshopRun | null = null, recorded = false;
   let storyUi:ReturnType<typeof mountAuroraStory>|null=null;
   let missionUi:ReturnType<typeof mountMeridianCity>|null=null;
+  let branchCoopUi:ReturnType<typeof mountPrismStory>|null=null;
   let restore: { point: WorkshopPoint & { h: number }; weather: string } | null = null;
   const launch = button('🛠 城市挑戰工坊：自訂賽道／分享挑戰', 'btn-nexus-workshop'); launch.className = 'ghost-btn';
   document.querySelector('.m-pane[data-pane="play"] .m-modes')?.after(launch);
@@ -142,10 +145,14 @@ export function mountNexusWorkshop(h: WorkshopHooks) {
     if (currentRoute) { const path = currentRoute.path; g.strokeStyle = '#d2fcff'; g.lineWidth = 2; for (let i = 6; i + 1 < path.length; i += Math.max(8, Math.floor(path.length / 16))) { const a = path[i], b = path[i + 1], angle = Math.atan2(b[1] - a[1], b[0] - a[0]), x = canvas.width / 2 + (a[0] - map.cx) * map.zoom, y = canvas.height / 2 + (a[1] - map.cz) * map.zoom; g.beginPath(); g.moveTo(x - Math.cos(angle - .6) * 8, y - Math.sin(angle - .6) * 8); g.lineTo(x, y); g.lineTo(x - Math.cos(angle + .6) * 8, y - Math.sin(angle + .6) * 8); g.stroke(); } }
     mapRaf = requestAnimationFrame(drawMap);
   }
-  function closeEditor() { missionUi?.cancelPending();if (!open && !opening) return false; pending++; opening = false; open = false; overlay.hidden = true; cancelAnimationFrame(mapRaf); h.release(); previousFocus?.focus(); return true; }
-  function focusEntry(section:BeaconWorkshopSection|null){entryGuide.hidden=!section;if(!section)return;entryGuide.textContent=section==='branch-story'?'先設定工坊路線，再編輯NG4分支、到站作業與結局；也可建立雙結局範例。此入口只開設定，不會啟動任務。':section==='story'?'先設定工坊路線，再於NG3劇本編輯到站作業。確認後自行開始，入口不會啟動任務。':section==='story-coop'?'先設定工坊路線與NG3劇本，再確認暱稱並按「以目前NG3建立合作房」。此入口只開設定，不會建房。':section==='hunt-solo'?'照片尋寶不用自訂NG3；請在下方按「照片尋寶・離線單人」開始三站線索。': '照片尋寶不用自訂NG3；確認暱稱後按「建立好友尋寶房」，或輸入房碼加入。此入口尚未建房。';focusBeaconSection(section==='branch-story'?storyUi?.branch.panel??null:section==='story'?storyUi?.panel??null:missionUi?.panel??null);}
+  function closeEditor() { branchCoopUi?.cancelPending();missionUi?.cancelPending();if (!open && !opening) return false; pending++; opening = false; open = false; overlay.hidden = true; cancelAnimationFrame(mapRaf); h.release(); previousFocus?.focus(); return true; }
+  function focusEntry(section:BeaconWorkshopSection|null){
+    entryGuide.hidden=!section;if(!section)return;
+    entryGuide.textContent=section==='branch-coop'?'先編輯上方NG4劇本，按「使用目前NG4劇本」後確認暱稱並建立合作房；也可貼上朋友的NG4。此入口只開設定，不會建房或起跑。':section==='branch-story'?'先設定工坊路線，再編輯NG4分支、到站作業與結局；也可建立雙結局範例。此入口只開設定，不會啟動任務。':section==='story'?'先設定工坊路線，再於NG3劇本編輯到站作業。確認後自行開始，入口不會啟動任務。':section==='story-coop'?'先設定工坊路線與NG3劇本，再確認暱稱並按「以目前NG3建立合作房」。此入口只開設定，不會建房。':section==='hunt-solo'?'照片尋寶不用自訂NG3；請在下方按「照片尋寶・離線單人」開始三站線索。':'照片尋寶不用自訂NG3；確認暱稱後按「建立好友尋寶房」，或輸入房碼加入。此入口尚未建房。';
+    focusBeaconSection(section==='branch-coop'?branchCoopUi?.panel??null:section==='branch-story'?storyUi?.branch.panel??null:section==='story'?storyUi?.panel??null:missionUi?.panel??null);
+  }
   async function openEditor(section:BeaconWorkshopSection|null=initialWorkshopSection):Promise<boolean> {
-    initialWorkshopSection=null;if(opening)return false;if(open){focusEntry(section);return true;} if (!h.canEnter() || run || storyUi?.active || missionUi?.active) { h.notify('請先完成或離開目前的任務，再開啟城市挑戰工坊。'); return false; }
+    initialWorkshopSection=null;if(opening)return false;if(open){focusEntry(section);return true;} if (!h.canEnter() || run || storyUi?.active || missionUi?.active || branchCoopUi?.active) { h.notify('請先完成或離開目前的任務，再開啟城市挑戰工坊。'); return false; }
     const token = ++pending; opening = true; launch.disabled = true;
     try { if (!await h.prepare() || pending !== token || !h.canEnter()) return false; const data = h.city(), net = h.roads(); if (!data || !net) throw Error('城市路網尚未就緒，請稍後再試'); if (!book) book = new WorkshopRoads(data);
       previousFocus = document.activeElement as HTMLElement; h.pause(); h.release(); overlay.hidden = false; open = true;
@@ -165,7 +172,7 @@ export function mountNexusWorkshop(h: WorkshopHooks) {
       message((e as Error).message);
     }
   }
-  function updateHud() { if(missionUi?.active){hud.hidden=true;missionUi.update();return;}if(storyUi?.active){hud.hidden=true;storyUi.update();return;}const r = run; if (!r) { hud.hidden = true; marker.visible = false; return; } hud.hidden = !h.visible(); show(hudTitle, r.definition.name); show(hudHelp, `${h.hints()} · 可用遊戲暫停選單暫停`);
+  function updateHud() { if(branchCoopUi?.active){hud.hidden=true;branchCoopUi.update();return;}if(missionUi?.active){hud.hidden=true;missionUi.update();return;}if(storyUi?.active){hud.hidden=true;storyUi.update();return;}const r = run; if (!r) { hud.hidden = true; marker.visible = false; return; } hud.hidden = !h.visible(); show(hudTitle, r.definition.name); show(hudHelp, `${h.hints()} · 可用遊戲暫停選單暫停`);
     updateGhost();
     show(hudStatus, r.result ? `${r.result.success ? '挑戰成功' : '挑戰結束'} · ${fmt(r.elapsed)} · 碰撞 ${r.hits}/${r.definition.hits} · ${r.result.reason}${r.result.success && library.best(r.definition) ? ` · 最佳 ${fmt(library.best(r.definition)!.best)}` : ''}` : r.phase === 'countdown' ? `${Math.ceil(r.countdown)} · 準備起跑` : `${fmt(r.elapsed)}／${fmt(r.definition.seconds)} · 檢查點 ${r.next}/${r.route.gates.length} · 碰撞 ${r.hits}/${r.definition.hits}`);
     lapDetails.hidden = r.definition.v !== 2;
@@ -174,7 +181,7 @@ export function mountNexusWorkshop(h: WorkshopHooks) {
     if (r.definition.v === 2) { hudStatus.append(document.createTextNode(` · 第${r.currentLap}/${r.totalLaps}圈${r.currentLap === r.totalLaps && r.phase === 'running' ? ' · 最後一圈' : ''}${r.lastSegmentDelta === null ? '' : ` · 最近分段 ${r.lastSegmentDelta >= 0 ? '+' : ''}${r.lastSegmentDelta.toFixed(2)}秒`}`)); const key = JSON.stringify(r.lapTimes); if (lapTable.dataset.times !== key) { lapTable.dataset.times = key; lapTable.replaceChildren(); r.lapTimes.forEach((time, i) => lapTable.append(node('li', `第${i + 1}圈 ${fmt(time)} · ${r.segments[i].map((s, j) => `S${j + 1} ${fmt(s)}`).join('／')}`))); } } else lapTable.replaceChildren();
     const gate = r.route.gates[r.next]; marker.visible = !!gate && r.phase !== 'done' && h.visible(); if (gate) marker.position.set(gate.x, gate.y + ROAD_Y + .2, gate.z);
   }
-  function stop() { if(missionUi?.active||missionUi?.busy)return missionUi.stop();if(storyUi?.active)return storyUi.stop();if (!run) return false; run = null; ghostRecorder = null; comparisonGhost = null; clearGhostVisual(); recorded = false; marker.visible = false; hud.hidden = true; h.release(); if (restore) { h.car.place(restore.point.x, restore.point.z, restore.point.h, restore.point.y); h.setWeather(restore.weather); } restore = null; h.leave(); return true; }
+  function stop() { if(branchCoopUi?.active||branchCoopUi?.busy)return branchCoopUi.stop();if(missionUi?.active||missionUi?.busy)return missionUi.stop();if(storyUi?.active)return storyUi.stop();if (!run) return false; run = null; ghostRecorder = null; comparisonGhost = null; clearGhostVisual(); recorded = false; marker.visible = false; hud.hidden = true; h.release(); if (restore) { h.car.place(restore.point.x, restore.point.z, restore.point.h, restore.point.y); h.setWeather(restore.weather); } restore = null; h.leave(); return true; }
   if (!h.isCity) launch.textContent = '🛠 回台北城市挑戰工坊';
   launch.onclick = () => { const section=beaconWorkshopSection(launch.dataset.workshopSection),id=launch.dataset.beaconLaunchId;delete launch.dataset.workshopSection;if (!h.isCity) { const url=new URL('/',location.href);url.searchParams.set('workshop','1');if(section)url.searchParams.set('workshopSection',section);location.href=url.href;finishBeaconModeLaunch(launch,id,true);return; } void openEditor(section??initialWorkshopSection).then(opened=>finishBeaconModeLaunch(launch,id,opened)); };launch.addEventListener('beacon-mode-cancel',()=>{if(opening)closeEditor();}); close.onclick = closeEditor;
   zoomIn.onclick = () => map?.setZoom(map.zoom * 1.6); zoomOut.onclick = () => map?.setZoom(map.zoom / 1.6); zoomAll.onclick = () => map?.showAll(); nearby.onclick = () => { map?.setZoom(.45); map?.focus(h.car.x, h.car.z); };
@@ -202,17 +209,18 @@ export function mountNexusWorkshop(h: WorkshopHooks) {
   retry.onclick = () => { if (!run) return; h.release(); h.car.place(run.route.start.x, run.route.start.z, run.route.start.h, run.route.start.y + ROAD_Y); run = new WorkshopRun(run.definition, run.route, h.car, h.vmax(run.definition.car), library.best(run.definition)?.segments); ghostRecorder = new WorkshopGhostRecorder(run.definition, h.car); comparisonGhost = ghostSource.value === 'friend' ? friendGhost && ghostCompatible(friendGhost, run.definition) ? friendGhost : null : ghosts.get(run.definition); if (comparisonGhost) buildGhostVisual(run.definition.car); else clearGhostVisual(); recorded = false; updateHud(); };
   exit.onclick = () => { stop(); h.notify('已離開城市挑戰，回到原來的位置與天氣。'); };
   overlay.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && !/^(INPUT|TEXTAREA)$/.test((e.target as HTMLElement).tagName) && e.key.toLowerCase() === 'z') { e.preventDefault(); restoreEdit(e.shiftKey ? history.redo() : history.undo()); return; } if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeEditor(); } if (e.key !== 'Tab') return; const focusable = [...overlay.querySelectorAll<HTMLElement>('button:not(:disabled),input,select,textarea,[tabindex="0"]')].filter(e => e.getClientRects().length); const first = focusable[0], last = focusable.at(-1); if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); } });
-  storyUi=mountAuroraStory({...h,book:()=>book,definition,apply,closeEditor,canEnter:()=>!run&&!missionUi?.active&&h.canEnter(),marker:point=>{marker.visible=!!point&&h.visible();if(point)marker.position.set(point.x,point.y+ROAD_Y+.2,point.z);}});settings.append(storyUi.panel);
-  missionUi=mountMeridianCity({...h,book:()=>book,story:()=>storyUi!.definition(),canEnter:()=>!run&&!storyUi?.active&&h.canEnter(),closeEditor,input:()=>h.input?.()??{steer:0,throttle:false,brake:false,handbrake:false}});settings.append(missionUi.panel);
+  storyUi=mountAuroraStory({...h,book:()=>book,definition,apply,closeEditor,canEnter:()=>!run&&!missionUi?.active&&!branchCoopUi?.active&&!branchCoopUi?.busy&&h.canEnter(),marker:point=>{marker.visible=!!point&&h.visible();if(point)marker.position.set(point.x,point.y+ROAD_Y+.2,point.z);}});settings.append(storyUi.panel);
+  missionUi=mountMeridianCity({...h,book:()=>book,story:()=>storyUi!.definition(),canEnter:()=>!run&&!storyUi?.active&&!branchCoopUi?.active&&!branchCoopUi?.busy&&h.canEnter(),closeEditor,input:()=>h.input?.()??{steer:0,throttle:false,brake:false,handbrake:false}});settings.append(missionUi.panel);
+  branchCoopUi=mountPrismStory({...h,book:()=>book,story:()=>storyUi!.branch.definition(),canEnter:()=>!run&&!storyUi?.active&&!missionUi?.active&&!missionUi?.busy&&h.canEnter(),closeEditor,input:()=>h.input?.()??{steer:0,throttle:false,brake:false,handbrake:false}});settings.append(branchCoopUi.panel);
   const photoLaunch=button('📷 城市照片尋寶／NG3好友合作','btn-meridian-photo');photoLaunch.className='ghost-btn';launch.after(photoLaunch);photoLaunch.onclick=()=>void openEditor();
   return {
-    get story(){return storyUi;},get mission(){return missionUi;},
-    get ownsDriving() { return run !== null || !!storyUi?.active || !!missionUi?.active; }, get busy() { return opening || open || !!run || !!storyUi?.active || !!missionUi?.active || !!missionUi?.busy; }, get visible() { return open; }, get run() { return run; }, get library() { return library; }, get roads() { return book; }, get history() { return history; },
+    get story(){return storyUi;},get mission(){return missionUi;},get branchCoop(){return branchCoopUi;},
+    get ownsDriving() { return run !== null || !!storyUi?.active || !!missionUi?.active || !!branchCoopUi?.active; }, get busy() { return opening || open || !!run || !!storyUi?.active || !!missionUi?.active || !!missionUi?.busy || !!branchCoopUi?.active || !!branchCoopUi?.busy; }, get visible() { return open; }, get run() { return run; }, get library() { return library; }, get roads() { return book; }, get history() { return history; },
     get ghostLibrary() { return ghosts; }, reloadGhosts() { if (run) return false; const ok = ghosts.reload(); refreshGhosts(); return ok; },
-    get vehicleId() { return missionUi?.vehicleId ?? storyUi?.vehicleId ?? run?.definition.car; }, get route() { return missionUi?.route ?? storyUi?.route ?? run?.route ?? null; },
+    get vehicleId() { return branchCoopUi?.vehicleId ?? missionUi?.vehicleId ?? storyUi?.vehicleId ?? run?.definition.car; }, get route() { return branchCoopUi?.route ?? missionUi?.route ?? storyUi?.route ?? run?.route ?? null; },
     open: openEditor, close: closeEditor, stop, refreshHud: updateHud,
-    invalidate(reason = '使用扶正或重置，本次挑戰不計成績') { if(missionUi?.active){missionUi.invalidate(reason);return;}if(storyUi?.active){storyUi.invalidate(reason);return;}if (run) { run.fail(reason); updateHud(); } },
-    step(dt: number) { if(missionUi?.active){missionUi.step(dt);return;}if(storyUi?.active){storyUi.step(dt);return;}if (!run) return; if (!Number.isFinite(dt) || dt <= 0 || dt > .1) { run.fail('模擬中斷，請重新挑戰'); updateHud(); return; } const running = run.phase === 'running', impact = running ? h.drive(dt, run.definition) : 0; if (!running) h.car.vx = h.car.vz = h.car.w = 0; const result = run.step(dt, h.car, impact); if (running) ghostRecorder?.step(run.elapsed, h.car); if (result && !recorded) { recorded = true; if (result.success) { library.record(run.definition, result); const ghost = ghostRecorder?.finish(result); if (ghost) ghosts.record(ghost); } h.release(); h.car.vx = h.car.vz = h.car.w = 0; } updateHud(); },
-    navInfo() { if(missionUi?.active)return missionUi.navInfo();if(storyUi?.active)return storyUi.navInfo();if (!run || run.phase === 'done') return null; const p = run.route.gates[run.next]; return { path: run.route.path, ys: run.route.ys, next: p ? [p.x, p.z] as [number, number] : null }; },
+    invalidate(reason = '使用扶正或重置，本次挑戰不計成績') { if(branchCoopUi?.active){branchCoopUi.invalidate(reason);return;}if(missionUi?.active){missionUi.invalidate(reason);return;}if(storyUi?.active){storyUi.invalidate(reason);return;}if (run) { run.fail(reason); updateHud(); } },
+    step(dt: number) { if(branchCoopUi?.active){branchCoopUi.step(dt);return;}if(missionUi?.active){missionUi.step(dt);return;}if(storyUi?.active){storyUi.step(dt);return;}if (!run) return; if (!Number.isFinite(dt) || dt <= 0 || dt > .1) { run.fail('模擬中斷，請重新挑戰'); updateHud(); return; } const running = run.phase === 'running', impact = running ? h.drive(dt, run.definition) : 0; if (!running) h.car.vx = h.car.vz = h.car.w = 0; const result = run.step(dt, h.car, impact); if (running) ghostRecorder?.step(run.elapsed, h.car); if (result && !recorded) { recorded = true; if (result.success) { library.record(run.definition, result); const ghost = ghostRecorder?.finish(result); if (ghost) ghosts.record(ghost); } h.release(); h.car.vx = h.car.vz = h.car.w = 0; } updateHud(); },
+    navInfo() { if(branchCoopUi?.active)return branchCoopUi.navInfo();if(missionUi?.active)return missionUi.navInfo();if(storyUi?.active)return storyUi.navInfo();if (!run || run.phase === 'done') return null; const p = run.route.gates[run.next]; return { path: run.route.path, ys: run.route.ys, next: p ? [p.x, p.z] as [number, number] : null }; },
   };
 }

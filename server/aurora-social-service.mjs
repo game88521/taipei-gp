@@ -4,9 +4,10 @@ import {CityReplayRecorder} from './frontier-city-replay-service.mjs';
 import {createConvoy,resetConvoy} from './frontier-convoy-service.mjs';
 import {createCrown,resetCrown} from './frontier-crown-service.mjs';
 import {randomBytes} from 'node:crypto';
-export function partySnapshot(r){if(!r.party)return undefined;const votes=[...r.party.votes].filter(([id])=>r.players.has(id)).map(([id,mode])=>({slot:r.players.get(id).slot,mode})).sort((a,b)=>a.slot-b.slot);return{v:PARTY_VERSION,ballot:r.party.ballot,rounds:structuredClone(r.party.rounds),scores:[...r.players.values()].map(p=>({slot:p.slot,points:r.party.scores.get(p.id)??0})).sort((a,b)=>a.slot-b.slot),votes,selected:partyChoice(votes)};}
+import {pulsePartySnapshot,scorePulseParty,handlePulseParty} from './pulse-party-service.mjs';
+export function partySnapshot(r){if(r.party?.pulse)return pulsePartySnapshot(r);if(!r.party)return undefined;const votes=[...r.party.votes].filter(([id])=>r.players.has(id)).map(([id,mode])=>({slot:r.players.get(id).slot,mode})).sort((a,b)=>a.slot-b.slot);return{v:PARTY_VERSION,ballot:r.party.ballot,rounds:structuredClone(r.party.rounds),scores:[...r.players.values()].map(p=>({slot:p.slot,points:r.party.scores.get(p.id)??0})).sort((a,b)=>a.slot-b.slot),votes,selected:partyChoice(votes)};}
 export function scoreParty(r,reason){
- const party=r.party;if(!party||party.scored.has(r.runId)||party.rounds.length>=PARTY_ROUND_LIMIT)return;party.scored.add(r.runId);
+ if(r.party?.pulse)return scorePulseParty(r,reason);const party=r.party;if(!party||party.scored.has(r.runId)||party.rounds.length>=PARTY_ROUND_LIMIT)return;party.scored.add(r.runId);
  const players=[...r.players.values()].sort((a,b)=>a.slot-b.slot),valid=players.filter(p=>p.client&&p.outcome!=='left'),competitive=reason==='complete'||reason==='captured'||reason==='timeout';
  const values=[...new Set(valid.map(p=>p.points))].sort((a,b)=>b-a);
  const awards=players.map(p=>{let points=0;if(competitive&&valid.includes(p)){
@@ -17,6 +18,7 @@ export function scoreParty(r,reason){
  party.rounds.push({number:party.rounds.length+1,mode:r.mode,reason,awards});party.votes.clear();party.ballot++;
 }
 export function handleParty(service,r,p,m,now){
+ if(handlePulseParty(service,r,p,m,now))return true;
  if(!m.type.startsWith('party-'))return false;
  const keys=['type','revision','runId',...m.type==='party-vote'?['ballot','mode']:[]];
  if(Object.keys(m).length!==keys.length||Object.keys(m).some(k=>!keys.includes(k))||m.revision!==r.revision||m.runId!==r.runId||p.resumeGrant)throw Error('派對場次已更新，請重新確認');

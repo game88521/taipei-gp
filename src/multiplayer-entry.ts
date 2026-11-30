@@ -1,4 +1,4 @@
-type EntryTransport = { connect(): Promise<void>; disconnect(): void };
+type EntryTransport = { connect(): Promise<void>; disconnect(): void; retryable?(error: unknown): boolean };
 type WaitPhase = 'connecting' | 'retrying';
 export interface EntryWaitState { phase: WaitPhase; attempt: number; elapsedSeconds: number }
 type Run = { transport: EntryTransport; started: number; phase: WaitPhase; attempt: number; stop: (error: Error) => void };
@@ -40,6 +40,7 @@ export class MultiplayerEntryWait {
           return;
         } catch (error) {
           if (this.current !== run) throw error;
+          if (transport.retryable && !transport.retryable(error)) throw error;
           run.phase = 'retrying'; this.changed();
           await Promise.race([new Promise<void>(resolve => { delay = setTimeout(resolve, ENTRY_RETRY_MS); }), stopped]);
           delay = null;

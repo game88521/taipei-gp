@@ -47,6 +47,7 @@ import {mountAuroraTouch} from './aurora-touch-ui';
 import {mountRoomInvite} from './aurora-invite-ui';
 import {mountHarborNetworkPause} from './harbor-network-pause-ui';
 import {harborNetworkFrozen,harborNetworkNow} from '../shared/harbor-network-pause';
+import {PrismUiDispatch,prismRoomUiKey} from './prism-performance';
 
 await acquireAtlasPageLease();
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -70,6 +71,8 @@ const entryWait = new MultiplayerEntryWait(() => renderUi());
 let mapContextKey = '', mapLoadToken = 0, mapLoading = false, mapError = '', mapProgress = '', loadedAckKey = '';
 let focused = document.hasFocus();
 let previousPhase = '';
+const prismUiWork={renders:0,panelPasses:0};let prismPanelAt=-Infinity;
+const prismUiDispatch=new PrismUiDispatch(()=>{synchronizeMap();renderUi();});
 const playerLists = {
   lobby: new MultiplayerPlayerList($('mp-players'), 'lobby'),
   results: new MultiplayerPlayerList($('mp-results-list'), 'results'),
@@ -248,19 +251,18 @@ function synchronizeMap(force = false) {
 }
 
 function renderUi() {
+  prismUiWork.renders++;
   harborQuickRoom.refresh();
   commonInvite.update();
   if (!canDrive()) input.release();
-  if (!client?.room?.cup&&!client?.room?.meridian&&recentHistory.capture(client?.room ?? null, client?.selfId ?? null)) historyPanel.render();
+  if (!client?.room?.cup&&!client?.room?.meridian) recentHistory.capture(client?.room ?? null, client?.selfId ?? null);
   historyPanel.render();
   const room = client?.room, me = room?.players.find(p => p.id === client?.selfId);
   const phase = room?.phase ?? '', active = phase === 'countdown' || phase === 'racing';
   const connected = client?.status === 'connected';
-  harborNetworkPanel.render(room??null,client?.selfId??null,connected,busy,client?.serverNow()??Date.now());
   const localMapReady = graphicsReady && !!room && !!scene?.matchesMap(room) && (!!me?.loaded || !!client?.isSpectator);
   seriesPanel.render(room ?? null, client?.selfId ?? null, connected, busy);
   evolutionPanel.render(room ?? null, client?.selfId ?? null, connected, busy);
-  arenaPanel.render(room??null,client?.selfId??null,connected,busy,client?.serverNow()??Date.now());
   const targets = spectatorTargets(room ?? null, client?.selfId ?? null);
   const watching = targets.length > 0 && localMapReady;
   $('mp-spectator-field').hidden = !watching;
@@ -371,9 +373,16 @@ function renderUi() {
     previousPhase = phase;
   }
   horizonPanel.render(busy);
-  summitPanel.render(room??null,client?.selfId??null,connected,busy,client?.serverNow()??Date.now());
-  cupPanel.render(room??null,client?.selfId??null,connected,busy);
-  meridianPanel.render(room??null,client?.selfId??null,connected,busy,client?.serverNow()??Date.now());
+  renderPrismPanels(true);
+}
+
+/** Time-dependent panels share one pass, rather than repeating at snapshot and draw cadence. */
+function renderPrismPanels(force=false){
+  const at=performance.now();if(!force&&at>=prismPanelAt&&at-prismPanelAt<100)return;
+  prismPanelAt=at;prismUiWork.panelPasses++;
+  const room=client?.room??null,self=client?.selfId??null,connected=client?.status==='connected',now=client?.serverNow()??Date.now();
+  arenaPanel.render(room,self,connected,busy,now);summitPanel.render(room,self,connected,busy,now);
+  cupPanel.render(room,self,connected,busy);meridianPanel.render(room,self,connected,busy,now);harborNetworkPanel.render(room,self,connected,busy,now);
 }
 
 function syncHostTargets(room: NonNullable<MultiplayerClient['room']>, selfId: string | null) {
@@ -550,15 +559,16 @@ document.addEventListener('visibilitychange', () => {
 });
 addEventListener('blur', () => { focused = false; client?.sendInput(0, true); sound.engine(0, 0, false); });
 addEventListener('focus', () => { focused = true; });
-addEventListener('pagehide', () => { diagnostics.cancel(); entryWait.cancel(); client?.disconnect(); });
+addEventListener('pagehide', () => { prismUiDispatch.suspend();diagnostics.cancel(); entryWait.cancel(); client?.disconnect(); });
 addEventListener('pageshow', event => {
+  prismUiDispatch.resume();
   focused = document.hasFocus();
   if (event.persisted && client && (client.room || client.hasSavedSession)) {
     busy = false;
     void action(() => client!.restore());
   }
 });
-client?.subscribe(() => { synchronizeMap(); renderUi(); });
+client?.subscribe((_client,reason) => {if(reason==='snapshot')prismUiDispatch.snapshot(prismRoomUiKey(client?.room));else prismUiDispatch.state();});
 client?.onSeriesCheckpoint(value => evolutionPanel.receiveCheckpoint(value));
 client?.onSnapshot(room => { if (graphicsReady && scene?.matchesMap(room) && client?.selfId) scene.accept(room, client.selfId, client.serverNow()); });
 renderUi();
@@ -583,11 +593,8 @@ try {
     // 預測、碰撞校正每次動畫回呼都推進；只節流繪圖及HUD。
     scene?.frame(dt, now, control.steer, control.brake, drive, draw, renderElapsed);
     if (draw) {
-      arenaPanel.render(room??null,client?.selfId??null,client?.status==='connected',busy,now);
-      summitPanel.render(room??null,client?.selfId??null,client?.status==='connected',busy,now);
-      cupPanel.render(room??null,client?.selfId??null,client?.status==='connected',busy);
-      meridianPanel.render(room??null,client?.selfId??null,client?.status==='connected',busy,client?.serverNow()??Date.now());
-      harborNetworkPanel.render(room??null,client?.selfId??null,client?.status==='connected',busy,now);
+      renderPrismPanels();
+      expeditionHud.focus.update(!!active&&graphicsReady&&focused&&!document.hidden,scene?.car.v??0);
       if(scene&&graphicsReady)arenaVisuals.update(scene.scene,scene.track,room??null,now);
       renderElapsed = 0;
       setText($('mp-countdown'), room?.phase === 'countdown' && room.startAt ? String(Math.max(1, Math.ceil((room.startAt - now) / 1000))) : '');
@@ -618,4 +625,4 @@ try {
 
 // 本機隔離瀏覽器測試可讀真實client／物理狀態，沒有新增伺服器作弊操作。
 const replayPanel=mountMultiplayerReplay(()=>client);
-(window as unknown as { __mp: unknown }).__mp = { client, get scene() { return scene; }, get ready() { return graphicsReady; }, input, replay:replayPanel,expeditionHud,expeditionPerformance,expeditionResolution };
+(window as unknown as { __mp: unknown }).__mp = { client, get scene() { return scene; }, get ready() { return graphicsReady; }, input, replay:replayPanel,expeditionHud,expeditionPerformance,expeditionResolution,prismUi:{get work(){return{...prismUiWork};},get dispatch(){return{...prismUiDispatch.stats};},get storage(){return{...client?.prismPerformance,...evolutionPanel.prismPerformance};}} };

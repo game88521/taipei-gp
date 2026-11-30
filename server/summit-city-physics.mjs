@@ -1229,10 +1229,252 @@ var H = class {
 			photos: structuredClone(this.photos)
 		};
 	}
+}, U = (e) => !!e && typeof e == "object" && !Array.isArray(e), W = (e, t) => Object.keys(e).sort().join(",") === t, G = (e, t, n) => typeof e == "number" && Number.isFinite(e) && e >= t && e <= n, K = (e, t = 60) => typeof e == "string" && e.trim() === e && e.length > 0 && e.length <= t && !/[\x00-\x1f\x7f<>]/.test(e);
+function q(e) {
+	try {
+		if (!U(e) || !W(e, "physics,route,stages,v") || e.v !== 1 || e.physics !== "city-branch-v1" || typeof e.route != "string" || !Array.isArray(e.stages) || e.stages.length < 1 || e.stages.length > 11) return null;
+		let t = e.stages.length, n = j(e.route);
+		if (n.v !== 1 || n.nodes.length !== e.stages.length + 1) return null;
+		let r = [];
+		for (let [n, i] of e.stages.entries()) {
+			let e = (e) => e === null || Number.isInteger(e) && G(e, n + 1, t - 1);
+			if (!U(i) || !W(i, "action,choices,dwell,ending,label,limit,next,timeout") || !K(i.label, 40) || !K(i.ending) || ![
+				"arrival",
+				"parking",
+				"cargo"
+			].includes(String(i.action)) || !Number.isInteger(i.dwell) || !G(i.dwell, 0, 30) || (i.action === "arrival" ? i.dwell !== 0 : i.dwell < 2) || !Number.isInteger(i.limit) || !G(i.limit, 10, 600) || !e(i.next) || !e(i.timeout) || !Array.isArray(i.choices) || ![0, 2].includes(i.choices.length)) return null;
+			let a = [];
+			for (let t of i.choices) {
+				if (!U(t) || !W(t, "label,next") || !K(t.label, 32) || !e(t.next)) return null;
+				a.push({
+					label: t.label,
+					next: t.next
+				});
+			}
+			if (a.length === 2 && (a[0].next === a[1].next || a[0].label === a[1].label)) return null;
+			r.push({
+				label: i.label,
+				ending: i.ending,
+				action: i.action,
+				dwell: i.dwell,
+				limit: i.limit,
+				next: i.next,
+				timeout: i.timeout,
+				choices: a
+			});
+		}
+		return {
+			v: 1,
+			physics: "city-branch-v1",
+			route: A(n),
+			stages: r
+		};
+	} catch {
+		return null;
+	}
+}
+function J(e) {
+	let t = q(e);
+	if (!t) throw Error("NG4階段無效；分支只能前往後續站點，不可循環");
+	let n = "";
+	for (let e of new TextEncoder().encode(JSON.stringify(t))) n += String.fromCharCode(e);
+	let r = btoa(n).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+	return `NG4.${r}.${O(r)}`;
+}
+function Y(e) {
+	if (typeof e != "string" || e.length > 22e3) throw Error("NG4分享碼超過22KB");
+	let t = /^NG4\.([A-Za-z0-9_-]{10,21000})\.([a-f0-9]{8})$/.exec(e.trim());
+	if (!t || O(t[1]) !== t[2]) throw Error("NG4分享碼損壞");
+	try {
+		let e = atob(t[1].replaceAll("-", "+").replaceAll("_", "/")), n = q(JSON.parse(new TextDecoder("utf-8", { fatal: !0 }).decode(Uint8Array.from(e, (e) => e.charCodeAt(0)))));
+		if (n) return n;
+	} catch {}
+	throw Error("不支援的NG4劇本");
+}
+var X = (e, t) => `${e}:${t}`;
+function Z(e, t) {
+	let n = q(t);
+	if (!n) throw Error("分支圖無效");
+	let r = j(n.route), i = /* @__PURE__ */ new Map();
+	e.validate(r);
+	let a = 0, o = 0, s = (t, n) => {
+		let s = X(t, n);
+		if (!i.has(s)) {
+			let c = e.validate({
+				...r,
+				nodes: [r.nodes[t + 1], r.nodes[n + 1]]
+			});
+			if (a += c.length, o += c.path.length, a > 6e4 || o > 5e4) throw Error("分支道路總量超過60公里或50000點，請減少分支");
+			i.set(s, c);
+		}
+	};
+	s(-1, 0);
+	for (let [e, t] of n.stages.entries()) for (let n of [
+		t.next,
+		t.timeout,
+		...t.choices.map((e) => e.next)
+	]) n !== null && s(e, n);
+	return {
+		definition: r,
+		routes: i,
+		stamp: O(JSON.stringify([...i]))
+	};
+}
+//#endregion
+//#region shared/prism-story-coop.ts
+var Q = "prism-story-coop-v1", $ = 3e4, ee = (e) => Math.atan2(Math.sin(e), Math.cos(e)), te = class {
+	story;
+	plan;
+	initialHost;
+	revision = 1;
+	index = 0;
+	from = -1;
+	gate = 0;
+	elapsed = 0;
+	stageTime = 0;
+	dwell = 0;
+	hits = 0;
+	phase = "driving";
+	done = !1;
+	success = !1;
+	reason = "";
+	path = [];
+	timedOut = [];
+	decisions = [];
+	vote = null;
+	tasks = [];
+	lastHit = -100;
+	members;
+	constructor(e, t, n, r) {
+		if (this.story = e, this.plan = t, this.initialHost = r, n.length < 2 || n.length > 4) throw Error("NG4合作需要2～4人");
+		this.members = [...n].sort((e, t) => e.slot - t.slot).map((e) => e.id), this.setup();
+	}
+	get route() {
+		return this.plan.routes.get(`${this.from}:${this.index}`);
+	}
+	get stage() {
+		return this.story.stages[this.index];
+	}
+	get target() {
+		let e = this.route, t = e.path.at(-1), n = e.path.at(-2);
+		return {
+			x: t[0],
+			z: t[1],
+			y: e.ys.at(-1),
+			h: Math.atan2(t[0] - n[0], t[1] - n[1])
+		};
+	}
+	get ready() {
+		return this.phase === "driving" && this.stage.action === "cargo" && this.tasks.every((e) => e.done);
+	}
+	setup() {
+		this.tasks = this.members.map((e, t) => ({
+			id: e,
+			role: t === 0 ? "領隊：過門並對準停靠" : "同行隊員：停穩後長按核對",
+			seconds: 0,
+			required: t === 0 ? Math.max(.5, this.stage.dwell) : 1.5,
+			done: !1
+		}));
+	}
+	fail(e) {
+		this.done || (this.done = !0, this.phase = "done", this.success = !1, this.reason = e.slice(0, 180), this.vote = null, this.revision++);
+	}
+	finish(e, t) {
+		this.done || (this.done = !0, this.phase = "done", this.success = e, this.reason = t, this.vote = null, this.revision++);
+	}
+	advance(e, t = !0) {
+		if (this.path.includes(this.index) || this.path.push(this.index), e === null) {
+			this.finish(t, t ? this.stage.ending : "本階段作業逾時，任務未完成");
+			return;
+		}
+		this.from = this.index, this.index = e, this.gate = this.stageTime = this.dwell = 0, this.phase = "driving", this.vote = null, this.revision++, this.setup();
+	}
+	complete(e, t) {
+		if (this.stage.choices.length) {
+			this.phase = "vote", this.vote = {
+				endsAt: e + $,
+				hostId: this.members.includes(t) ? t : this.initialHost,
+				ballots: {}
+			}, this.revision++;
+			return;
+		}
+		this.advance(this.stage.next);
+	}
+	confirm(e, t, n) {
+		return e !== this.members[0] || !this.ready ? !1 : (this.complete(t, n), !0);
+	}
+	cast(e, t, n) {
+		return this.phase !== "vote" || !this.vote || !this.members.includes(e) || !Number.isInteger(t) || t < 0 || t > 1 || n >= this.vote.endsAt ? !1 : (this.vote.ballots[e] = t, this.members.every((e) => Object.hasOwn(this.vote.ballots, e)) && this.resolveVote("all"), !0);
+	}
+	resolveVote(e) {
+		let t = this.vote;
+		if (!t || this.phase !== "vote") return;
+		let n = Object.values(t.ballots).filter((e) => e === 0).length, r = Object.values(t.ballots).filter((e) => e === 1).length, i = n === r, a = t.ballots[t.hostId], o = n > r ? 0 : r > n ? 1 : a ?? 0;
+		this.decisions.push({
+			stage: this.index,
+			choice: o,
+			reason: e,
+			hostTie: i && a !== void 0
+		}), this.advance(this.stage.choices[o].next);
+	}
+	step(e, t, n, r, i = 0) {
+		if (this.done) return;
+		if (!Number.isFinite(e) || e <= 0 || e > .1 || !Number.isFinite(n) || !Number.isFinite(i) || t.length !== this.members.length || this.members.some((e) => t.filter((t) => t.id === e).length !== 1) || t.some((e) => ![
+			e.pose.x,
+			e.pose.y,
+			e.pose.z,
+			e.pose.h,
+			e.pose.vx,
+			e.pose.vz
+		].every(Number.isFinite))) return this.fail("隊伍或模擬中斷，本場取消");
+		if (this.phase === "vote") {
+			n >= this.vote.endsAt && this.resolveVote("timeout");
+			return;
+		}
+		if (this.elapsed += e, this.elapsed > this.plan.definition.seconds) return this.fail("劇本超過總時限");
+		if (i > 6 && this.elapsed - this.lastHit > .75 && (this.hits++, this.lastHit = this.elapsed), this.hits > this.plan.definition.hits) return this.fail("碰撞超過劇本上限");
+		let a = t.find((e) => e.id === this.members[0]), o = a.pose, s = this.route.gates[this.gate];
+		s && a.connected && Math.hypot(o.x - s.x, o.z - s.z) < 12 && Math.abs(o.y - -.25 - s.y) < 1.2 && this.gate++;
+		let c = this.stage, l = this.target, u = this.gate >= this.route.gates.length && Math.hypot(o.x - l.x, o.z - l.z) < (c.action === "arrival" ? 9 : 3) && Math.abs(o.y - -.25 - l.y) < 1.2;
+		if ((u || this.stageTime > 0) && (this.stageTime += e), this.stageTime >= c.limit) {
+			this.timedOut.push(this.index), this.advance(c.timeout, !1);
+			return;
+		}
+		let d = u && a.connected && Math.hypot(o.vx, o.vz) < .5 && (c.action === "arrival" || Math.abs(ee(o.h - l.h)) < .3);
+		this.dwell = d ? Math.min(c.dwell, this.dwell + e) : 0;
+		for (let [n, r] of this.tasks.entries()) {
+			let i = t.find((e) => e.id === r.id);
+			r.seconds = d && i.connected && Math.hypot(i.pose.x - l.x, i.pose.z - l.z) < (n === 0 ? 9 : 18) && Math.abs(i.pose.y - -.25 - l.y) < 1.2 && Math.hypot(i.pose.vx, i.pose.vz) < .5 && (n === 0 || i.held || r.done) ? Math.min(r.required, r.seconds + e) : 0, r.done = r.seconds >= r.required;
+		}
+		this.tasks.every((e) => e.done) && c.action !== "cargo" && this.complete(n, r);
+	}
+	snapshot() {
+		return {
+			v: Q,
+			revision: this.revision,
+			index: this.index,
+			from: this.from,
+			total: this.story.stages.length,
+			phase: this.phase,
+			elapsed: this.elapsed,
+			stageTime: this.stageTime,
+			dwell: this.dwell,
+			hits: this.hits,
+			gate: this.gate,
+			done: this.done,
+			success: this.success,
+			reason: this.reason,
+			path: [...this.path],
+			timedOut: [...this.timedOut],
+			tasks: structuredClone(this.tasks),
+			vote: this.vote ? structuredClone(this.vote) : null,
+			decisions: structuredClone(this.decisions)
+		};
+	}
 };
 //#endregion
 //#region server/summit-city-physics-entry.ts
-function U(t, n = []) {
+function ne(t, n = []) {
 	let r = i(t), a = new l(r), o = new s(r);
 	a.tunnels = !0, o.groundAt = (e, t) => a.groundAt(e, t);
 	for (let t of n) o.addBuildings(e(t).buildings);
@@ -1254,4 +1496,4 @@ function U(t, n = []) {
 	};
 }
 //#endregion
-export { H as CityMissionRun, v as FreeCar, c as ROAD_Y, V as buildPhotoHunt, z as buildStoryPlan, U as createCityRaceWorld, R as decodeStory, j as decodeWorkshop, L as encodeStory, A as encodeWorkshop, k as parseWorkshop, P as streetContact };
+export { H as CityMissionRun, v as FreeCar, te as PrismStoryRun, c as ROAD_Y, Z as buildBranchPlan, V as buildPhotoHunt, z as buildStoryPlan, ne as createCityRaceWorld, Y as decodeBranch, R as decodeStory, j as decodeWorkshop, J as encodeBranch, L as encodeStory, A as encodeWorkshop, k as parseWorkshop, P as streetContact };

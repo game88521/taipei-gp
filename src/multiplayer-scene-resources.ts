@@ -1,12 +1,16 @@
 import * as THREE from 'three';
 import { disposeEnvMap } from './graphics';
+const disposedOwnedTextures = new WeakSet<THREE.Texture>();
 
-/** 每張地圖擁有自己的場景；同一棵樹內共用的 GPU 資源只釋放一次。 */
+/** 每張地圖擁有自己的場景；同一棵樹內共用的 GPU 資源只釋放一次。textures=false仍釋放明示專屬貼圖。 */
 export function disposeMultiplayerObjects(root: THREE.Object3D, textures = true) {
   const geometries = new Set<THREE.BufferGeometry>();
   const materials = new Set<THREE.Material>();
   const maps = new Set<THREE.Texture>();
+  const ownedMaps = new Set<THREE.Texture>();
   root.traverse(object => {
+    const owned = object.userData.ownedTextures;
+    if (Array.isArray(owned)) for (const texture of owned) if (texture instanceof THREE.Texture) { maps.add(texture); ownedMaps.add(texture); }
     const mesh = object as THREE.Mesh;
     if (mesh.geometry) geometries.add(mesh.geometry);
     const list = mesh.material ? Array.isArray(mesh.material) ? mesh.material : [mesh.material] : [];
@@ -27,7 +31,11 @@ export function disposeMultiplayerObjects(root: THREE.Object3D, textures = true)
     material.dispose();
   }
   for (const geometry of geometries) geometry.dispose();
-  for (const texture of maps) texture.dispose();
+  for (const texture of maps) {
+    if (disposedOwnedTextures.has(texture)) continue;
+    if (ownedMaps.has(texture)) disposedOwnedTextures.add(texture);
+    texture.dispose();
+  }
 }
 
 export function disposeMultiplayerScene(scene: THREE.Scene) {

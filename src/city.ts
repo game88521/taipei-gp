@@ -22,6 +22,7 @@ import { scooterParkedGeo } from './models';
 import { Breakables } from './breakables';
 import { releaseCityTile } from './beacon-mobile-resources';
 import { CityBuildBudget, CITY_BUILD_BUDGET_MS, CITY_URGENT_BUILD_BUDGET_MS, CITY_INSTANCE_BATCH, planCityTiles, checkStreamingSignal } from './lantern-streaming';
+import {buildPrismCityLod,type PrismCityLodStats} from './prism-city-lod';
 
 const FONT = '"Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif';
 const TILE = 300; // 城市分區塊的大小（m）
@@ -244,6 +245,7 @@ export interface CityStream {
   readonly avgMs: number;
   readonly workYields: number;
   readonly cancelled: number;
+  readonly farLod?:PrismCityLodStats|null;
   tick(dt: number): void;
   update(x: number, z: number, r: number, heading?: number, speed?: number): void;
   /** 停止串流與背景下載；場景的 GPU 資源由擁有者釋放。 */
@@ -253,6 +255,7 @@ export interface CityStream {
 /** opts.all：一次載入全部區塊、不卸載（自動測試是同步模擬，等不到背景載入）；cx, cz：開場先載入哪一帶 */
 export async function loadCity(scene: THREE.Scene, t: Track, q: Quality, opts: { all?: boolean; cx: number; cz: number; signal?: AbortSignal }): Promise<{ data: CityData; landmarks: Landmark[]; breakables: Breakables; raceHide: THREE.Object3D[]; cull: (x: number, z: number, r: number) => void; filler: Filler; elev: ElevatedHits; trains: Trains; marketSpots: [number, number][]; collider: Collider; stream: CityStream; surface: Surface; tunnels: TunnelHits }> {
   let stopped = false, completed = false, tilePool: TilePool | null = null;
+  let farLod:ReturnType<typeof buildPrismCityLod>|null=null;
   const stop = () => { stopped = true; tilePool?.dispose(); };
   const checkActive = () => { if (stopped || opts.signal?.aborted) throw new DOMException('城市載入已取消。', 'AbortError'); };
   const stage = async (label: string, fraction: number) => { checkActive(); await loadingStage(label, fraction); checkActive(); };
@@ -654,6 +657,7 @@ export async function loadCity(scene: THREE.Scene, t: Track, q: Quality, opts: {
     get avgMs() { return built ? workBudget.busyMs / built : 0; }, // 測試用：CPU工作時間，不含等待下一格。
     get workYields() { return workBudget.yields; },
     get cancelled() { return cancelled; },
+    get farLod() { return farLod?.stats??null; },
     /** 每格呼叫：新區塊長起來的動畫 */
     tick(dt: number) {
       if (stopped) return;
@@ -717,42 +721,15 @@ export async function loadCity(scene: THREE.Scene, t: Track, q: Quality, opts: {
 
   // ---- 遠景低模：每塊區塊的高樓各一個方盒子（split-tiles.mjs 算好，窗戶跟外圍遠景城市同一種畫法）
   // 真建築沒載入、或在可視距離外的區塊才畫，地平線不會空空的；剛進入範圍還在載入的區塊也先用它頂著。低畫質不畫
-  const lodRange: [number, number][] = [], lodOn = new Uint8Array(TI.list.length);
-  let lodMesh: THREE.InstancedMesh | null = null, lodBase: Float32Array | null = null, lodDirty = false;
-  if (q.level !== 'low') {
-    const L = TI.lod ?? [], total = L.reduce((n, a) => n + a.length / 6, 0);
-    if (total) {
-      lodMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), fillerMaterial(), total);
-      const m4 = new THREE.Matrix4(), qq = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), pp = new THREE.Vector3(), ss = new THREE.Vector3();
-      let k = 0;
-      L.forEach((a, i) => {
-        lodRange[i] = [k, a.length / 6];
-        for (let j = 0; j < a.length; j += 6, k++) {
-          qq.setFromAxisAngle(up, a[j + 4] / 100); // 本地 z = 長邊
-          lodMesh!.setMatrixAt(k, m4.compose(pp.set(a[j], -0.6, a[j + 1]), qq, ss.set(Math.max(4, a[j + 3]), a[j + 5] + 0.6, Math.max(4, a[j + 2]))));
-          lodMesh!.setColorAt(k, WALLS[k % WALLS.length]);
-        }
-        lodOn[i] = 1;
-      });
-      lodBase = new Float32Array(lodMesh.instanceMatrix.array as Float32Array);
-      lodMesh.computeBoundingSphere();
-      scene.add(lodMesh);
-    }
-  }
-  const lodShow = (i: number, on: boolean) => {
-    if (!lodMesh || !lodRange[i] || lodOn[i] === +on) return;
-    lodOn[i] = +on;
-    const [k, n] = lodRange[i], arr = lodMesh.instanceMatrix.array as Float32Array;
-    if (on) arr.set(lodBase!.subarray(k * 16, (k + n) * 16), k * 16); else arr.fill(0, k * 16, (k + n) * 16); // 矩陣全 0 = 不畫
-    lodDirty = true;
-  };
+  // Two-by-two neighboring tiles share a frustum bound; low quality still creates no skyline.
+  if(q.level!=='low'&&(TI.lod??[]).some(a=>a.length))farLod=buildPrismCityLod(scene,TI.list,TI.lod??[],fillerMaterial(),WALLS);
 
   const cull = (x: number, z: number, r: number) => {
     lastCull = [x, z, r];
     for (const c of cullables) cullOne(c);
     // 真建築看得到（已載入、外牆在可視距離內）的區塊，低模藏起來
-    for (let i = 0; i < TI.list.length; i++) lodShow(i, !(loaded.has(i) && d2(i, x, z) < (r + S * 0.71) ** 2));
-    if (lodDirty && lodMesh) { lodMesh.instanceMatrix.needsUpdate = true; lodDirty = false; }
+    for (let i = 0; i < TI.list.length; i++) farLod?.show(i, !(loaded.has(i) && d2(i, x, z) < (r + S * 0.71) ** 2));
+    farLod?.flush();
   };
   checkActive();
   completed = true;

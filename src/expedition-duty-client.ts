@@ -12,6 +12,7 @@ export function dutyEndpoint(config:string,at:Pick<Location,'hostname'|'protocol
  if(at.protocol==='http:'&&/^(localhost|127\.0\.0\.1|\[::1\]|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)$/.test(at.hostname))return 'ws://'+at.hostname+':4320/city-duty';}catch{}return '';
 }
 /** Rex <game88521@gmail.com>. Retries only the original private seat; never replays driving or duty commands. */
+import {CityServiceWait} from './prism-city-entry';
 export class ExpeditionDutyClient{
  room:CrewRoom|null=null;selfId='';status:'idle'|'connecting'|'connected'|'closed'='idle';message='';
  spectating=false;viewerId='';watchCount=0;watchEnded=false;supportsWatching=false;supportsReplay=false;supportsAutoResume=false;supportsTeam=false;capabilitiesKnown=false;
@@ -52,6 +53,8 @@ export class ExpeditionDutyClient{
  }
  private clearConfirm(){if(this.confirmTimer)clearTimeout(this.confirmTimer);this.confirmTimer=null;this.confirmPending=false;}
  private remember(){try{if(this.seat)this.storage?.setItem(SEAT,JSON.stringify(this.seat));else this.storage?.removeItem(SEAT);}catch{this.message='本次可遊玩，但瀏覽器未保存續接席位。';}}
+  private startup=new CityServiceWait(text=>{this.message=text;this.changed();});
+  private async connectForEntry(){if(!this.endpoint)throw Error('城市服務尚未設定');await this.startup.open(()=>this.connect(),()=>this.abortTransport());this.message='';}
  connect():Promise<void>{
   if(this.status==='connected'&&this.socket?.readyState===1)return Promise.resolve();if(this.opening)return this.opening;if(!this.endpoint)return Promise.reject(Error('合作救援服務尚未設定。'));
   const gen=++this.generation;this.status='connecting';this.message='';this.supportsWatching=this.supportsReplay=this.supportsAutoResume=this.supportsTeam=this.capabilitiesKnown=false;this.watchEnded=false;this.changed();
@@ -119,7 +122,7 @@ export class ExpeditionDutyClient{
  }
  async join(kind:'create'|'join'|'resume'|'watch',name:string,code:string){
   if(this.joining||this.room)throw Error('仍在加入房間或尚未離房');if(kind==='resume'&&!this.seat)throw Error('沒有可續接席位');
-  const expected=kind==='resume'?this.seat?.selfId:null;this.autoEligible=false;if(kind==='resume')this.autoResume.cancel('改為手動續接原席位。');else this.autoResume.reset();this.consent=kind==='resume';if(kind==='watch')this.session='watch';if(kind!=='resume'){this.resumeKey='';this.keyEpisode=-1;}await this.connect();const gen=this.generation;
+  const expected=kind==='resume'?this.seat?.selfId:null;this.autoEligible=false;if(kind==='resume')this.autoResume.cancel('改為手動續接原席位。');else this.autoResume.reset();this.consent=kind==='resume';if(kind==='watch')this.session='watch';if(kind!=='resume'){this.resumeKey='';this.keyEpisode=-1;}if(kind==='resume')await this.connect();else await this.connectForEntry();const gen=this.generation;
   if(kind==='watch'&&!this.supportsWatching)throw Error('此救援服務尚不支援觀戰，請更新伺服器');
   if(kind==='resume'&&this.supportsAutoResume&&!this.resumeKey)this.resumeKey=newResumeKey();
   await this.request(kind,name,code,kind==='resume'&&this.supportsAutoResume?this.resumeKey:'');if(gen!==this.generation||this.status!=='connected'||!this.room||expected&&this.selfId!==expected)throw Error('續接已取消或席位再次中斷。');if(kind==='resume')this.autoResume.restored();
@@ -138,8 +141,8 @@ export class ExpeditionDutyClient{
  operate(kind:string,pull=0,side=0){if(!this.controlGated&&this.room?.phase==='running'&&!this.room.paused&&this.roles.includes('technician'))this.command('operate',{kind,pull,side});}
  safety(action:'front'|'rear'|'clear'|'stop'){if(this.supportsTeam&&this.roles.includes('safety'))return this.command('safety',{action});return false;}
  dispatch(action:'brief'|'depot'){const r=this.room;if(this.supportsTeam&&r&&this.roles.includes('dispatcher'))return this.command('dispatch',{action,incidentId:r.mission.settings.incidents[r.mission.caseIndex]});return false;}
- leave(){const viewer=this.spectating||this.watchEnded||!!this.viewerId||this.session==='watch';this.command(viewer?'watch-leave':'leave');this.autoEligible=false;this.session=null;this.autoResume.reset();this.consent=false;this.resumeKey='';this.keyEpisode=-1;if(!viewer){this.seat=null;this.remember();}this.abortTransport();this.changed();}
- disconnect(){this.autoEligible=false;this.autoResume.cancel('已手動中斷連線。');this.abortTransport();this.changed();}
+ leave(){this.startup.cancel();const viewer=this.spectating||this.watchEnded||!!this.viewerId||this.session==='watch';this.command(viewer?'watch-leave':'leave');this.autoEligible=false;this.session=null;this.autoResume.reset();this.consent=false;this.resumeKey='';this.keyEpisode=-1;if(!viewer){this.seat=null;this.remember();}this.abortTransport();this.changed();}
+ disconnect(){this.startup.cancel();this.autoEligible=false;this.autoResume.cancel('已手動中斷連線。');this.abortTransport();this.changed();}
  dispose(){this.leave();this.autoResume.dispose();}
  private abortTransport(){
   const socket=this.socket;this.generation++;this.socket=null;this.clearConfirm();if(this.watchdog)clearInterval(this.watchdog);this.watchdog=null;if(this.heartbeat)clearInterval(this.heartbeat);this.heartbeat=null;this.cancelOpening?.();this.cancelOpening=null;this.opening=null;this.rejectJoin('已取消加入救援房');this.room=null;this.replay=null;this.replayPull.cancel('救援連線已停止，取消回放下載。');this.spectating=false;this.viewerId='';this.watchCount=0;this.status='idle';socket?.close();

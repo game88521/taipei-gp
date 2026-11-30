@@ -1,4 +1,9 @@
+import {parsePulseReadability} from './pulse-readability-model';
+import {parsePulseSurvivalResults} from './pulse-survival-results';
 import {parseBranchSave} from './lantern-story-store';
+import {parsePrismStoryRecords} from '../shared/prism-story-coop';
+import {parseOrbitLocalResults} from './orbit-local-results';
+import {parsePrismFocus,parsePrismComfort} from './prism-ui-state';
 import {parseMeridianResumeSave} from './meridian-city-resume';
 import {parsePublicCheckpoints} from '../shared/meridian-checkpoints';
 import {parseCityMissionRecords} from '../shared/meridian-city';
@@ -75,6 +80,14 @@ export function validateAtlasBackup(b:AtlasBackup,main:(text:string)=>{ok:boolea
       case 'taipei-gp-aurora-touch-v1':valid=!!parseTouchLayouts(v);break;
       case 'taipei-gp-aurora-bus-v1':valid=!!parseBusOperation(v);break;
       case 'taipei-gp-lantern-story-v1':valid=!!parseBranchSave(v);break;
+      case 'taipei-gp-prism-hud-focus-main-v1':
+      case 'taipei-gp-prism-hud-focus-multiplayer-v1':valid=!!parsePrismFocus(v);break;
+      case 'taipei-gp-prism-comfort-v1':valid=!!parsePrismComfort(v);break;
+      case 'taipei-gp-prism-story-records-v1':valid=!!parsePrismStoryRecords(v);break;
+      case 'taipei-gp-pulse-readability-v1':valid=!!parsePulseReadability(v);break;
+      case 'taipei-gp-pulse-survival-results-v1':valid=!!parsePulseSurvivalResults(v);break;
+      case 'taipei-gp-orbit-offline-ctf-results-v1':
+      case 'taipei-gp-orbit-orienteer-solo-results-v1':valid=!!parseOrbitLocalResults(v);break;
       case 'taipei-gp-aurora-story-v1':valid=!!parseStorySave(v);break;
       case 'taipei-gp-aurora-duty-results-v1':valid=!!parseAuroraDutyRecords(v);break;
       case 'taipei-gp-multiplayer-quality-v1':valid=['auto','standard','economy'].includes(String(v));break;

@@ -15,9 +15,10 @@ import {meridianSettings,validateMeridianRacing,type MeridianSettings} from '../
 import {MeridianCheckpointClient} from './meridian-checkpoint-client';
 import type {CheckpointKind} from '../shared/meridian-checkpoints';
 import {HARBOR_NETWORK_VERSION,harborNetworkFrozen,validateHarborNetwork} from '../shared/harbor-network-pause';
+import {PrismStorageMemo} from './prism-performance';
 
 export type MultiplayerConnectionStatus = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
-type StateListener = (client: MultiplayerClient) => void;
+type StateListener = (client: MultiplayerClient,reason:'state'|'snapshot') => void;
 type SnapshotListener = (room: RoomSnapshot) => void;
 type EntryKind = 'create' | 'join' | 'resume' | 'resume-series' | 'watch' | 'claim-seat' | 'create-configured'|'checkpoint-restore';
 interface SavedSession {
@@ -59,6 +60,9 @@ export class MultiplayerClient {
   private listeners = new Set<StateListener>();
   private snapshotListeners = new Set<SnapshotListener>();
   private checkpointListeners = new Set<(checkpoint: { token: string; expiresAt: number; persistent: boolean }) => void>();
+  private seriesSeatsMemo=new PrismStorageMemo(()=>this.loadSeriesSeats());
+  private sessionMemo=new PrismStorageMemo(()=>this.loadSession());
+  get prismPerformance(){return{seriesSeatStorage:{...this.seriesSeatsMemo.stats},sessionStorage:{...this.sessionMemo.stats}};}
   private pings = new Map<number, number>();
   private clockSamples: { rtt: number; offset: number; at: number }[] = [];
   private offset = 0;
@@ -165,7 +169,7 @@ export class MultiplayerClient {
 
   subscribe(listener: StateListener) {
     this.listeners.add(listener);
-    listener(this);
+    listener(this,'state');
     return () => { this.listeners.delete(listener); };
   }
   onSnapshot(listener: SnapshotListener) {
@@ -178,7 +182,10 @@ export class MultiplayerClient {
   get savedSeriesSeats(): { playerId: string; name: string; seriesId: string; key: string }[] {
     return this.readSeriesSeats().map(seat => ({ playerId: seat.playerId, name: seat.name, seriesId: seat.seriesId, key: `${seat.seriesId}:${seat.playerId}` }));
   }
-  private readSeriesSeats(): (SavedSession & { name: string; seriesId: string })[] {
+  private readSeriesSeats(force=false): (SavedSession & { name: string; seriesId: string })[] {
+    const at=Date.now();return this.seriesSeatsMemo.get(force).filter(s=>at>=s.savedAt&&at-s.savedAt<7*86400000);
+  }
+  private loadSeriesSeats(): (SavedSession & { name: string; seriesId: string })[] {
     try {
       const raw = localStorage.getItem(SERIES_SEATS_KEY); if (!raw || raw.length > 20000) return [];
       const seats: unknown = JSON.parse(raw); if (!Array.isArray(seats)) return [];
@@ -194,12 +201,13 @@ export class MultiplayerClient {
     const me = room.players.find(p => p.id === this._selfId); if (!me) return;
     const key = `${room.series.id}:${room.series.revision}:${this.credentials.token}`;
     if (key === this.preservedSeatKey) return; this.preservedSeatKey = key;
-    const seats = this.readSeriesSeats(), stable = seats.find(s => s.playerId === this._selfId && s.seriesId === room.series!.id);
+    const seats = this.readSeriesSeats(true), stable = seats.find(s => s.playerId === this._selfId && s.seriesId === room.series!.id);
     try { localStorage.setItem(SERIES_SEATS_KEY, JSON.stringify([{ ...(stable ?? this.credentials), seriesId: room.series.id, name: me.name, savedAt: Date.now() },
       ...seats.filter(s => s.playerId !== this._selfId || s.seriesId !== room.series!.id)].slice(0, 10))); } catch { /* 本次分頁仍可續接。 */ }
+    this.seriesSeatsMemo.invalidate();
   }
   async claimSeriesSeat(code: string, playerId: string) {
-    const normalized = code.trim().toUpperCase(), seat = this.readSeriesSeats().find(s => s.playerId === playerId || `${s.seriesId}:${s.playerId}` === playerId);
+    const normalized = code.trim().toUpperCase(), seat = this.readSeriesSeats(true).find(s => s.playerId === playerId || `${s.seriesId}:${s.playerId}` === playerId);
     if (!/^[A-HJ-NP-Z2-9]{6}$/.test(normalized) || !seat) throw new Error('請輸入續賽新房碼，並選擇原車手席位。');
     await this.enter('resume', { type: 'resume', ...identity, code: normalized, playerId: seat.playerId, token: seat.token });
   }
@@ -324,7 +332,7 @@ export class MultiplayerClient {
   /** 使用者按「重新連線」後才呼叫；不會在開頁時自動建立連線。 */
   async restore(): Promise<boolean> {
     if (this._room && this.authenticated) return true;
-    const session = this.credentials ?? this.readSession();
+    const session = this.credentials ?? this.readSession(true);
     if (!session) return false;
     this.credentials = session;
     await this.enter('resume', { type: 'resume', ...identity, code: session.code, playerId: session.playerId, token: session.token });
@@ -689,7 +697,7 @@ export class MultiplayerClient {
       this._snapshot = room;
       for (const listener of this.snapshotListeners) listener(room);
     }
-    this.notify();
+    this.notify(snapshot?'snapshot':'state');
   }
 
   private startHeartbeat(socket: WebSocket) {
@@ -747,14 +755,17 @@ export class MultiplayerClient {
     if (!pending) return;
     this.pending = null; clearTimeout(pending.timer); pending.reject(new Error(message));
   }
-  private notify() { for (const listener of this.listeners) listener(this); }
+  private notify(reason:'state'|'snapshot'='state') { for (const listener of this.listeners) listener(this,reason); }
   private clearConnectTimer() { if (this.connectTimer !== null) clearTimeout(this.connectTimer); this.connectTimer = null; }
   private clearReconnectTimer() { if (this.reconnectTimer !== null) clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
   private clearHeartbeat() {
     if (this.heartbeat !== null) clearInterval(this.heartbeat);
     this.heartbeat = null; this.pings.clear();
   }
-  private readSession(): SavedSession | null {
+  private readSession(force=false):SavedSession|null{
+    const value=this.sessionMemo.get(force);return value&&Date.now()-value.savedAt<=86400000?value:null;
+  }
+  private loadSession(): SavedSession | null {
     try {
       const raw = sessionStorage.getItem(SESSION_KEY);
       if (!raw || raw.length > 2048) return null;
@@ -766,9 +777,11 @@ export class MultiplayerClient {
   private persistSession() {
     try { if (this.credentials) sessionStorage.setItem(SESSION_KEY, JSON.stringify(this.credentials)); }
     catch { /* storage 不可用時仍能在本次分頁連線 */ }
+    this.sessionMemo.invalidate();
   }
   private clearSession() {
     this.credentials = null;
     try { sessionStorage.removeItem(SESSION_KEY); } catch { /* storage 不可用 */ }
+    this.sessionMemo.invalidate();
   }
 }

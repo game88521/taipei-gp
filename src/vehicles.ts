@@ -4,6 +4,7 @@ import { makeF1 } from './f1model';
 import { PLAYER_LIVERY } from './rivals';
 import { muscleGeo, superGeo, policeGeo, pickupGeo } from './models';
 import { DEFAULT_SPEC, type CarSpec } from './freecar';
+import {prismReduceFlashes} from './prism-comfort-effects';
 
 // 自由駕駛／計程車可選的車：外型＋性能。名稱都是虛構的（不用真實車廠、車隊的名字與標誌）
 
@@ -111,6 +112,7 @@ export function buildPlayerVehicle(v: Vehicle): PlayerVehicle {
     model.body.add(l, r);
     const dimR = new THREE.Color('#4a0808'), dimB = new THREE.Color('#0a1240'), onR = new THREE.Color('#ff2020'), onB = new THREE.Color('#3a6cff');
     tick = (t) => {
+      if(prismReduceFlashes()){red.color.copy(onR);blue.color.copy(onB);return;}
       const ph = Math.floor(t * 8) % 8; // 紅閃兩下、藍閃兩下
       red.color.copy(ph === 0 || ph === 2 ? onR : dimR);
       blue.color.copy(ph === 4 || ph === 6 ? onB : dimB);

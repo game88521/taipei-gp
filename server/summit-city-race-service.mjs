@@ -1,4 +1,5 @@
 import {randomBytes,timingSafeEqual} from 'node:crypto';
+import {prepareOrbitMessage} from './orbit-broadcast.mjs';
 import {readFileSync} from 'node:fs';
 import {FreeCar,ROAD_Y,createCityRaceWorld,decodeWorkshop,streetContact} from './summit-city-physics.mjs';
 import {CITY_RACE_VERSION,cityRaceCode,cityRaceLaps} from '../shared/summit-city-race.ts';
@@ -10,7 +11,7 @@ const pose=c=>({x:c.x,z:c.z,y:c.y,h:Math.atan2(Math.sin(c.h),Math.cos(c.h)),vx:c
 export class SummitCityRaceService {
   constructor(options={}){this.now=options.now??Date.now;this.worldFactory=options.worldFactory??realCityWorld;this.rooms=new Map();this.clients=new Set();this.maxClients=options.maxClients??48;this.maxRooms=options.maxRooms??12;this.worldRef=null;}
   world(){return this.worldRef??=this.worldFactory();}
-  send(c,m){if(c.ws.readyState===1&&c.ws.bufferedAmount<1024*1024)c.ws.send(JSON.stringify(m));else if(c.ws.bufferedAmount>=1024*1024)c.ws.close(1013,'城市競速連線過慢');}
+  send(c,m,prepared){if(c.ws.readyState===1&&c.ws.bufferedAmount<1024*1024)c.ws.send(prepared?.raw??JSON.stringify(m));else if(c.ws.bufferedAmount>=1024*1024)c.ws.close(1013,'城市競速連線過慢');}
   error(c,text,request){this.send(c,{type:'error',message:text,request});}
   accept(ws){const c={ws,room:null,player:null,window:this.now(),count:0,lastSeen:this.now(),alive:true};this.clients.add(c);this.send(c,{type:'hello',v:CITY_RACE_VERSION});ws.on('pong',()=>c.alive=true);ws.on('message',raw=>{const now=this.now();if(now-c.window>=1000){c.window=now;c.count=0;}if(++c.count>90||raw.length>8192){ws.close(1008,'城市競速訊息超限');return;}let m;try{m=JSON.parse(String(raw));}catch{return this.error(c,'訊息格式無效');}if(!obj(m)||typeof m.type!=='string')return this.error(c,'訊息格式無效');c.lastSeen=now;try{this.receive(c,m,now);}catch(e){this.error(c,e.message,m.request);}});ws.on('close',()=>this.drop(c));return c;}
   receive(c,m,now){
@@ -58,7 +59,7 @@ export class SummitCityRaceService {
   place(r,p){const w=this.world();FreeCar.surface=w.surfaceAt;p.car.spec=w.spec(r.definition.car,['rain','rainnight'].includes(r.definition.weather));const s=r.route.start,lat=p.slot%2===0?-1.2:1.2,back=Math.floor(p.slot/2)*5;p.car.place(s.x+Math.cos(s.h)*lat-Math.sin(s.h)*back,s.z-Math.sin(s.h)*lat-Math.cos(s.h)*back,s.h,s.y+ROAD_Y);}
   snapshot(r,now=this.now()){return{v:CITY_RACE_VERSION,code:r.code,hostId:r.hostId,revision:r.revision,phase:r.phase,matchId:r.matchId,startAt:r.startAt,deadlineAt:r.deadlineAt,serverTime:now,collisions:r.collisions,definition:r.definition,route:r.route,players:[...r.players.values()].map(p=>({id:p.id,name:p.name,slot:p.slot,connected:!!p.client,ready:p.ready,next:p.next,distance:p.distance,finishMs:p.finishMs,dnf:p.dnf,ack:p.ack,ghostUntil:p.ghostUntil,contactCount:p.contactCount,pose:pose(p.car),physics:{w:p.car.w,vy:p.car.vy},motionRevision:p.motionRevision,completedLaps:p.completedLaps,lapTimes:[...p.lapTimes]})).sort((a,b)=>(a.dnf?1:0)-(b.dnf?1:0)||(a.finishMs??Infinity)-(b.finishMs??Infinity)||(r.definition.v===2?b.completedLaps-a.completedLaps:0)||b.distance-a.distance||a.slot-b.slot)};}
   recover(r,p,now){const previous=p.next?r.route.gates[p.next-1]:r.route.start,next=r.route.gates[p.next]??previous,h=previous===r.route.start?previous.h:Math.atan2(next.x-previous.x,next.z-previous.z);FreeCar.surface=this.world().surfaceAt;p.car.place(previous.x-Math.sin(h)*3,previous.z-Math.cos(h)*3,h,previous.y+ROAD_Y);p.input=idle();p.queue=[];p.motionRevision++;p.lastInputAt=now;p.recoverAt=now;p.ghostUntil=now+3000;p.blockedAt=0;}
-  broadcast(r,now=this.now(),state=false){const room=this.snapshot(r,now);if(state){delete room.route;delete room.definition;delete room.v;}for(const p of r.players.values())if(p.client)this.send(p.client,{type:state?'state':'room',room});r.lastBroadcast=now;}
+  broadcast(r,now=this.now(),state=false){const room=this.snapshot(r,now);if(state){delete room.route;delete room.definition;delete room.v;}const message={type:state?'state':'room',room},prepared=prepareOrbitMessage(message);for(const p of r.players.values())if(p.client)this.send(p.client,message,prepared);r.lastBroadcast=now;}
   progress(r,p,old,at){
     const gate=r.route.gates[p.next];if(gate){const dx=p.car.x-old.x,dz=p.car.z-old.z;let t=Math.max(0,Math.min(1,((gate.x-old.x)*dx+(gate.z-old.z)*dz)/(dx*dx+dz*dz||1))),crossing=true;
       if(r.definition.v===2){const before=p.next?r.route.gates[p.next-1]:r.route.start,nx=gate.x-before.x,nz=gate.z-before.z,norm=Math.hypot(nx,nz),a=((old.x-gate.x)*nx+(old.z-gate.z)*nz)/norm,b=((p.car.x-gate.x)*nx+(p.car.z-gate.z)*nz)/norm;crossing=norm>1e-6&&a<=.0001&&b>=0&&b>a+.000001;if(crossing)t=Math.max(0,Math.min(1,-a/(b-a)));}

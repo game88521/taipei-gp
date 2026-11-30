@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {prismReduceFlashes} from './prism-comfort-effects';
 import { groundH, type CityData, type NetWay, type Collider } from './citydata';
 import { lanesOf } from './decor';
 import { sedanGeo, busGeo, scooterGeo } from './models';
@@ -634,7 +635,7 @@ export class Traffic {
     let nl = 0;
     {
       const head = new THREE.Color(3, 2.8, 2.3), tail = new THREE.Color(2.4, 0.15, 0.1), amber = new THREE.Color(3, 1.5, 0.1), lm = new THREE.Matrix4(), off = new THREE.Matrix4();
-      const blinkOn = (this.t * 2.2) % 1 < 0.5;
+      const blinkOn = prismReduceFlashes() || (this.t * 2.2) % 1 < 0.5;
       const cap = this.carLights.instanceMatrix.count;
       for (const a of this.agents) {
         if (!a.alive) continue;

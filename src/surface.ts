@@ -1,4 +1,6 @@
 import { Grid, terrainHeight, type CityData, type NetWay, type Terrain } from './citydata';
+import {ROAD_Y} from '../shared/orbit-road-offset';
+export {ROAD_Y} from '../shared/orbit-road-offset';
 
 // 立體路面：地面（地面高度場）＋高架橋面（路網 net.decks，e: 1）＋隧道（e: 2）。
 // 車子在哪一層用「上一刻的高度」決定：找正下方的橋面，取高度最接近的那層（差 2.2 m 以上不算），
@@ -6,7 +8,6 @@ import { Grid, terrainHeight, type CityData, type NetWay, type Terrain } from '.
 // 護欄沿每條橋面兩側擺；匝道分岔、匯入（另一條橋面的路面範圍內）或貼地的那段留開口。
 
 /** 路面比「地面高度」低 0.25 m（沿用原本的路面高度）；橋面、隧道路面也一樣 */
-export const ROAD_Y = -0.25;
 
 export interface DeckSeg {
   ax: number; az: number; bx: number; bz: number;

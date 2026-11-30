@@ -7,6 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {createMultiplayerServer} from '../../server/index.mjs';
 import {CdpConnection,click,focus} from './multiplayer-ui-cdp.mjs';
 import {startAudit,finishAudit} from './summit-workshop-audit.mjs';
+import {installPrismLocalNetwork,verifyPrismLocalNetwork} from './prism-local-network.mjs';
 export {click,focus};
 // Test actual element references, including dynamically created controls without IDs.
 export async function layout(page,stage,section,report,evidence){
@@ -48,17 +49,24 @@ function interceptLocalRequests(page,report,interceptRequest){
  });
 }
 export class FrontierBrowserHarness{
- constructor(name,script,files,options={}){this.name=name;this.script=script;this.files=files;this.options=options;this.pages=[];this.contexts=[];this.report={status:'RUNNING',localOnly:true,realPhoneUsed:false,externalRequests:[],exceptions:[],cases:[],screenshots:[],layouts:[],limitations:['桌面Chrome獨立context與尺寸模擬，不是真機／跨網路或人工全程試駕；fixture由個案另外明示。']};}
+ constructor(name,script,files,options={}){this.name=name;this.script=script;this.files=[...new Set([...files,'tools/dev-tests/frontier-browser-harness.mjs','tools/dev-tests/prism-local-network.mjs'])];this.options=options;this.pages=[];this.contexts=[];this.report={status:'RUNNING',localOnly:true,realPhoneUsed:false,externalRequests:[],exceptions:[],cases:[],screenshots:[],layouts:[],limitations:['桌面Chrome獨立context與尺寸模擬，不是真機／跨網路或人工全程試駕；fixture由個案另外明示。']};}
  async start(count=2){
-  Object.assign(this.report,await startAudit(ROOT,this.script,this.files));this.report.build=(await readFile(path.join(ROOT,'dist/sw.js'),'utf8')).match(/const VERSION = '([a-f0-9]{12})'/)?.[1];assert.ok(this.report.build);
+  Object.assign(this.report,await startAudit(ROOT,this.script,this.files));this.report.sourceDistBuild=(await readFile(path.join(ROOT,'dist/sw.js'),'utf8')).match(/const VERSION = '([a-f0-9]{12})'/)?.[1];assert.ok(this.report.sourceDistBuild);
+  const sw=await fetch(ORIGIN+'/sw.js',{cache:'no-store',redirect:'error'});assert.equal(sw.status,200);this.report.build=(await sw.text()).match(/const VERSION = '([a-f0-9]{12})'/)?.[1];assert.equal(this.report.build,this.options.expectedPreviewBuild??this.report.sourceDistBuild,'Local preview must serve the intended actual build, never a stale dist.');
   this.evidence=path.join(ROOT,'tools/dev-tests',this.name+'-evidence-'+Date.now());await mkdir(this.evidence);this.report.evidence=path.relative(ROOT,this.evidence).replaceAll('\\','/');
   this.app=createMultiplayerServer({allowedOrigins:[ORIGIN],prewarmCityRace:false,...this.options.server});await new Promise((res,rej)=>{this.app.httpServer.once('error',rej);this.app.httpServer.listen(4320,'127.0.0.1',res);});
   const cdp='http://127.0.0.1:'+(process.env.GP_MULTIPLAYER_CDP_PORT??9334),meta=await(await fetch(cdp+'/json/version')).json();this.browser=new CdpConnection(meta.webSocketDebuggerUrl,this.name,this.report);
   for(let i=0;i<count;i++){
    console.log(JSON.stringify({case:'bootstrap',page:i+1,total:count,phase:'started'}));
    const context=(await this.browser.send('Target.createBrowserContext')).browserContextId;this.contexts.push(context);const t=await this.browser.send('Target.createTarget',{url:'about:blank',browserContextId:context}),targets=await(await fetch(cdp+'/json')).json(),target=targets.find(q=>q.id===t.targetId),p=new CdpConnection(target.webSocketDebuggerUrl,this.name+'-'+i,this.report);this.pages.push(p);
-   p.on('Runtime.exceptionThrown',e=>this.report.exceptions.push(e.exceptionDetails));interceptLocalRequests(p,this.report,this.options.interceptRequest);p.on('Network.webSocketCreated',({url})=>{const u=new URL(url);if(u.origin!==WS)this.report.externalRequests.push(url);});
-   for(const method of['Page.enable','Runtime.enable','Network.enable'])await p.send(method);await p.send('Network.setBypassServiceWorker',{bypass:true});await p.send('Fetch.enable',{patterns:[{urlPattern:'*'}]});await p.send('Emulation.setDeviceMetricsOverride',{width:1280,height:800,deviceScaleFactor:1,mobile:false});
+   p.on('Runtime.exceptionThrown',e=>this.report.exceptions.push(e.exceptionDetails));p.on('Network.webSocketCreated',({url})=>{const u=new URL(url);if(u.origin!==WS)this.report.externalRequests.push(url);});
+   for(const method of['Page.enable','Runtime.enable','Network.enable'])await p.send(method);await p.send('Network.setBypassServiceWorker',{bypass:true});await installPrismLocalNetwork(p,this.report);
+   if(this.options.interceptRequest){
+    const patterns=this.options.interceptPatterns;assert.ok(Array.isArray(patterns)&&patterns.length&&patterns.every(p=>typeof p.urlPattern==='string'&&/^http:\/\/127\.0\.0\.1:4317\/api\/[a-z]+\*$/.test(p.urlPattern)),'API relay must declare exact local endpoint patterns');
+    interceptLocalRequests(p,this.report,this.options.interceptRequest);await p.send('Fetch.enable',{patterns});this.report.fetchRelayPatterns=patterns;
+   }
+   if(i===0)await verifyPrismLocalNetwork(this.browser,cdp,context,this.report);
+   await p.send('Emulation.setDeviceMetricsOverride',{width:1280,height:800,deviceScaleFactor:1,mobile:false});
    await p.send('Page.addScriptToEvaluateOnNewDocument',{source:`(()=>{if(location.origin!==${JSON.stringify(ORIGIN)})return;if(!sessionStorage.getItem('__frontierSeed')){localStorage.setItem('taipei-gp-v2',JSON.stringify({schema:3,best:null,sectors:[null,null,null],ghost:null,opts:{sound:false,quali:false},taxi:{money:12345,trips:2},quality:'low',touch:'off',tutDone:true,car:'sedan'}));sessionStorage.setItem('__frontierSeed','1');}window.__frontierWire=[];window.__frontierSockets=[];const Native=WebSocket;window.WebSocket=class extends Native{constructor(url,protocols){if(new URL(String(url),location.href).origin!==${JSON.stringify(WS)})throw Error('Frontier browser blocked nonlocal WS');super(url,protocols);__frontierSockets.push(this);const send=this.send.bind(this);this.send=value=>{try{__frontierWire.push(JSON.parse(value));if(__frontierWire.length>3000)__frontierWire.shift();}catch{}return send(value);};}};})()`});
    await p.send('Page.navigate',{url:ORIGIN+'/?q=low&notraffic'});await p.until('!!window.__gp&&!document.getElementById("btn-start").disabled&&!!document.getElementById("btn-expedition-social")',180000);await p.evaluate('__gp.renderer.setPixelRatio(.3);__gp.renderer.setSize(320,180,false);window.__frontierProtected='+protectedSave+';window.__frontierOriginal={x:__gp.fcar.x,z:__gp.fcar.z,y:__gp.fcar.y,h:__gp.fcar.h}');
    console.log(JSON.stringify({case:'bootstrap',page:i+1,total:count,phase:'ready'}));

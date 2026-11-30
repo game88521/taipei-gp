@@ -1,7 +1,9 @@
 import {HudLayoutStore,clampHudPosition,type HudProfile,type HudWidget,type HudPosition} from './expedition-hud';
 import './expedition-platform.css';
+import {mountPrismHudFocus} from './prism-hud-focus';
 type Target={id:HudWidget;label:string;element:HTMLElement};
 export function mountExpeditionHud(host:HTMLElement,scope:'main'|'multiplayer',definitions:{id:HudWidget;label:string;selector:string}[]){
+ const focusMode=mountPrismHudFocus(host,scope);
  let storage:Storage|null=null;try{storage=localStorage;}catch{}
  const store=new HudLayoutStore(storage),targets:Target[]=definitions.flatMap(d=>{const element=document.querySelector<HTMLElement>(d.selector);return element?[{...d,element}]:[];});
  const movedProperties=['position','left','top','right','bottom','transform','translate','margin','max-width','max-height'] as const;
@@ -37,5 +39,5 @@ export function mountExpeditionHud(host:HTMLElement,scope:'main'|'multiplayer',d
  save.onclick=()=>{store.save(profile,draft);apply();close();};cancel.onclick=close;reset.onclick=()=>{draft={};preview.querySelectorAll<HTMLElement>('[data-widget]').forEach((t,i)=>{t.style.left=`${8+(i%3)*120}px`;t.style.top=`${8+Math.floor(i/3)*60}px`;});status.textContent='已選擇原版位置，按儲存套用。';};
  editor.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close();}else if(e.key==='Tab'){const all=[...editor.querySelectorAll<HTMLElement>('button,input,select')].filter(e=>e.getClientRects().length),first=all[0],last=all.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}});
  addEventListener('resize',queue);apply();
- return {store,box,editor,apply,dispose(){observer.disconnect();removeEventListener('resize',queue);for(const t of targets)if(t.element.dataset.expeditionLayout){restore(t);delete t.element.dataset.expeditionLayout;}box.remove();editor.remove();}};
+ return {store,box,editor,apply,focus:focusMode,dispose(){focusMode.dispose();observer.disconnect();removeEventListener('resize',queue);for(const t of targets)if(t.element.dataset.expeditionLayout){restore(t);delete t.element.dataset.expeditionLayout;}box.remove();editor.remove();}};
 }

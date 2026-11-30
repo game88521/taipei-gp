@@ -1,0 +1,8 @@
+.orbit-cloud-history { margin-block:1rem; padding:1rem; border:1px solid #60738b; border-radius:12px; min-width:0; }
+.orbit-cloud-history select { display:block; width:100%; min-height:44px; margin-block:.5rem; white-space:normal; }
+.orbit-cloud-history label { display:flex; gap:.5rem; align-items:center; min-height:44px; }
+.orbit-cloud-history button { min-height:44px; max-width:100%; margin:.25rem; white-space:normal; }
+#orbit-cloud-history-diff { max-width:100%; overflow-x:auto; }
+#orbit-cloud-history-diff table { border-collapse:collapse; width:100%; font-size:.9em; }
+#orbit-cloud-history-diff th,#orbit-cloud-history-diff td { text-align:start; padding:.4rem; border-bottom:1px solid #526175; overflow-wrap:anywhere; }
+@media(max-width:520px){ .orbit-cloud-history { padding:.65rem; } .orbit-cloud-history button { display:block; width:100%; margin:.35rem 0; } }

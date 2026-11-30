@@ -373,6 +373,8 @@ export function makeF1(l: F1Livery, ghost = false): CarModel {
       quad(0.5, 0.25, 0.5, 1, M(s * 0.858, 0.45, -0.2, 0, s * Math.PI / 2)); // 側箱外側的隊名
     }
     const badge = new THREE.Mesh(mergeGeometries(quads), new THREE.MeshBasicMaterial({ map: badgeTexture(l, team), transparent: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 }));
+    // This badge belongs to this car; decal/carbon/surface maps remain shared across models.
+    root.userData.ownedTextures = [badge.material.map];
     body.add(badge);
     fine.push(badge);
   }

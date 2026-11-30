@@ -1,0 +1,9 @@
+/** Rex <game88521@gmail.com>. A small night fill light, without changing fog, geometry, weather or visibility tests. */
+import * as THREE from 'three';
+import './pulse-ui.css';
+import type {PulseReadability} from './pulse-readability-model';
+export {PULSE_READABILITY_KEY,parsePulseReadability,type PulseReadability} from './pulse-readability-model';
+export function createPulseReadability(scene:THREE.Scene){const fill=new THREE.HemisphereLight('#d6e4ff','#45434d',0);fill.name='pulse-night-readability';fill.visible=false;scene.add(fill);return{light:fill,update(mode:PulseReadability['mode'],night:boolean){fill.visible=mode==='readable'&&night;fill.intensity=fill.visible?.42:0;},dispose(){fill.removeFromParent();fill.dispose();}};}
+export function mountPulseReadability(host:HTMLElement,hooks:{get:()=>PulseReadability;set:(value:PulseReadability)=>boolean|string|void}){
+ const root=document.createElement('fieldset');root.className='pulse-readability';root.id='pulse-readability';const legend=document.createElement('legend');legend.textContent='夜間道路易讀';const label=document.createElement('label');label.textContent='夜間與雨夜亮度 ';const select=document.createElement('select');select.id='pulse-readability-mode';for(const[value,text]of[['standard','原本夜景'],['readable','柔和補光，較易辨識道路']]){const option=document.createElement('option');option.value=value;option.textContent=text;select.append(option);}label.append(select);const note=document.createElement('p');note.textContent='只補足暗部亮度；霧、雨量、路面抓地力與對手可見規則維持相同。';const status=document.createElement('p');status.setAttribute('role','status');root.append(legend,label,note,status);host.append(root);const refresh=()=>{select.value=hooks.get().mode;};select.onchange=()=>{const result=hooks.set({v:1,mode:select.value as PulseReadability['mode']});status.textContent=typeof result==='string'?result:result===false?'無法儲存，請重新載入後再試。':'已套用夜間道路易讀設定。';refresh();};refresh();return{root,refresh,dispose(){root.remove();}};
+}

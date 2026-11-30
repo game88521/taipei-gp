@@ -2,7 +2,7 @@
 import type {AtlasMode} from './atlas-modes';
 export const BEACON_MULTIPLAYER_SETUPS=['relay-endurance','championship','cup','league'] as const;
 export type BeaconMultiplayerSetup=typeof BEACON_MULTIPLAYER_SETUPS[number];
-export const BEACON_WORKSHOP_SECTIONS=['story','story-coop','hunt-solo','hunt-friends','branch-story'] as const;
+export const BEACON_WORKSHOP_SECTIONS=['story','story-coop','hunt-solo','hunt-friends','branch-story','branch-coop'] as const;
 export type BeaconWorkshopSection=typeof BEACON_WORKSHOP_SECTIONS[number];
 export function beaconMultiplayerSetup(raw:string):BeaconMultiplayerSetup|null {
   try{const values=new URL(raw,'http://127.0.0.1').searchParams.getAll('setup');return values.length===1&&BEACON_MULTIPLAYER_SETUPS.includes(values[0] as BeaconMultiplayerSetup)?values[0] as BeaconMultiplayerSetup:null;}catch{return null;}
@@ -14,21 +14,33 @@ export function beaconModeHref(mode:AtlasMode,base:string):string|null {
 }
 export function prepareBeaconModeLaunch(mode:AtlasMode,target:HTMLElement) {
   if(mode.target==='btn-expedition-social'){
-    target.dataset.socialMode=mode.variant==='tandem-rotation'?'tandem':mode.variant==='party'?'cruise':mode.variant??'cruise';
+    delete target.dataset.socialRotation;delete target.dataset.socialGuide;
+    target.dataset.socialMode=mode.variant==='tandem-rotation'?'tandem':mode.variant==='party'?'cruise':['ctf-practice','ctf-offline'].includes(mode.variant??'')?'ctf':mode.variant==='orienteer-solo'?'orienteer':mode.variant==='survival-solo'?'survival':mode.variant??'cruise';
     if(mode.variant==='tandem-rotation'||mode.variant==='tandem')target.dataset.socialRotation=String(mode.variant==='tandem-rotation');
     if(mode.variant==='party')target.dataset.socialGuide='party';
+    if(mode.variant==='ctf-practice')target.dataset.socialGuide='ctf-practice';
+    if(mode.variant==='ctf-offline'||mode.variant==='orienteer-solo'||mode.variant==='survival-solo')target.dataset.socialGuide=mode.variant;
   }
   if(mode.target==='btn-frontier-rally')target.dataset.navigatorMode=String(mode.variant==='navigator');
   if(mode.target==='btn-nexus-workshop'&&beaconWorkshopSection(mode.variant))target.dataset.workshopSection=mode.variant;
   if(mode.target==='btn-expedition-duty'&&mode.variant)target.dataset.dutyMode=mode.variant;
 }
-type BeaconSocialMode='cruise'|'chase'|'tandem'|'convoy'|'crown'|'ctf';
-export type BeaconOpenSelection=[BeaconSocialMode|undefined,boolean|undefined,boolean]|[boolean|undefined]|[BeaconWorkshopSection];
+type BeaconSocialMode='cruise'|'chase'|'tandem'|'convoy'|'crown'|'ctf'|'control'|'orienteer'|'dispatch'|'survival';
+export type BeaconSocialSelection=[BeaconSocialMode|undefined,boolean|undefined,boolean,boolean?,boolean?];
+export type BeaconOpenSelection=BeaconSocialSelection|[boolean|undefined]|[BeaconWorkshopSection];
+/** Preserve the same selection for a cold URL, a circuit redirect and a lazy menu launch. Never starts a room. */
+export function beaconSocialQuery(query:URLSearchParams):BeaconSocialSelection{
+ const raw=query.get('socialMode'),guide=query.get('socialGuide'),mode=['cruise','chase','tandem','convoy','crown','ctf','control','orienteer','dispatch','survival'].includes(raw??'')?raw as BeaconSocialMode:'cruise';
+ const rotation=query.get('socialRotation'),rotate=mode==='tandem'?(rotation==='true'?true:rotation==='false'?false:undefined):undefined;
+ const offline=mode==='survival'||mode==='ctf'&&guide==='ctf-offline'||mode==='orienteer'&&guide==='orienteer-solo';
+ return[mode,rotate,guide==='party',!offline&&mode==='ctf'&&guide==='ctf-practice',offline];
+}
 /** Read before a lazy placeholder is removed; pass only validated method arguments to the mounted UI. */
 export function takeBeaconModeSelection(target:HTMLElement):BeaconOpenSelection|null {
   if(target.id==='btn-expedition-social'&&['socialMode','socialRotation','socialGuide'].some(key=>target.dataset[key]!==undefined)){
-    const mode=target.dataset.socialMode,rotation=target.dataset.socialRotation,party=target.dataset.socialGuide==='party';delete target.dataset.socialMode;delete target.dataset.socialRotation;delete target.dataset.socialGuide;
-    return[['cruise','chase','tandem','convoy','crown','ctf'].includes(mode??'')?mode as BeaconSocialMode:undefined,rotation==='true'?true:rotation==='false'?false:undefined,party];
+    const mode=target.dataset.socialMode,rotation=target.dataset.socialRotation,party=target.dataset.socialGuide==='party',practice=target.dataset.socialGuide==='ctf-practice',offline=['ctf-offline','orienteer-solo','survival-solo'].includes(target.dataset.socialGuide??'');delete target.dataset.socialMode;delete target.dataset.socialRotation;delete target.dataset.socialGuide;
+    const selected=['cruise','chase','tandem','convoy','crown','ctf','control','orienteer','dispatch','survival'].includes(mode??'')?mode as BeaconSocialMode:undefined,rotate=rotation==='true'?true:rotation==='false'?false:undefined;
+    return offline?[selected,rotate,party,false,true]:practice?[selected,rotate,party,true]:[selected,rotate,party];
   }
   if(target.id==='btn-frontier-rally'&&target.dataset.navigatorMode!==undefined){const value=target.dataset.navigatorMode;delete target.dataset.navigatorMode;return[value==='true'?true:value==='false'?false:undefined];}
   if(target.id==='btn-nexus-workshop'){const section=beaconWorkshopSection(target.dataset.workshopSection);delete target.dataset.workshopSection;if(section)return[section];}

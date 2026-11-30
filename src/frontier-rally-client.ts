@@ -6,6 +6,7 @@ import {MERIDIAN_NAVIGATOR_VERSION,type NavigatorCall} from '../shared/meridian-
 interface Seat{endpoint:string;code:string;selfId:string;token:string;resumeKey:string|null}
 const nonce=()=>Array.from(crypto.getRandomValues(new Uint8Array(12)),n=>n.toString(16).padStart(2,'0')).join('');
 export function rallyEndpoint(config:string,where:Pick<Location,'hostname'|'protocol'>){const value=coopEndpoint(config,where);if(!value)return '';const url=new URL(value);if(where.protocol==='https:'&&url.protocol!=='wss:')return '';url.pathname='/city-rally';return url.href;}
+import {CityServiceWait} from './prism-city-entry';
 export class FrontierRallyClient{
  room:RallyRoom|null=null;selfId='';status:'idle'|'connecting'|'connected'|'closed'='idle';message='';
  private socket:WebSocket|null=null;private generation=0;private seat:Seat|null=null;private seq=0;private motion=-1;private offset=0;private lastStateAt=0;private consent=false;private disposed=false;private aurora=false;private navigatorSupported=false;
@@ -27,6 +28,8 @@ export class FrontierRallyClient{
  private send(value:unknown){if(this.socket?.readyState!==1||this.socket.bufferedAmount>32768)return false;this.socket.send(JSON.stringify(value));return true;}
  private rejectJoin(message:string,error:Error=Error(message)){if(this.joining){clearTimeout(this.joining.timer);this.joining.reject(error);this.joining=null;}}
  private abortTransport(){this.generation++;this.cancelOpen?.();this.cancelOpen=null;this.connecting=null;this.rejectJoin('連線已取消');this.clearConfirm();const s=this.socket;this.socket=null;try{s?.close();}catch{}this.room=null;this.selfId='';this.status='closed';this.seq=0;this.motion=-1;this.changed();}
+  private startup=new CityServiceWait(text=>{this.message=text;this.changed();});
+  private async connectForEntry(){if(!this.endpoint)throw Error('城市服務尚未設定');await this.startup.open(()=>this.connect(),()=>this.abortTransport());this.message='';}
  private connect():Promise<void>{
   if(this.status==='connected'&&this.socket?.readyState===1)return Promise.resolve();if(this.connecting)return this.connecting;if(!this.endpoint||this.disposed)return Promise.reject(Error('定速拉力服務尚未設定'));const generation=++this.generation;this.status='connecting';this.changed();
   this.connecting=new Promise((resolve,reject)=>{let opened=false,settled=false;const socket=new WebSocket(this.endpoint);this.socket=socket;const finish=(e?:Error)=>{if(settled)return;settled=true;clearTimeout(timer);if(this.generation===generation){this.connecting=null;this.cancelOpen=null;}e?reject(e):resolve();},timer=setTimeout(()=>{finish(Error('拉力服務連線逾時'));socket.close();},10000);this.cancelOpen=()=>finish(Error('已取消拉力連線'));
@@ -55,7 +58,7 @@ export class FrontierRallyClient{
  private request(fields:Record<string,unknown>){return new Promise<void>((resolve,reject)=>{if(this.joining){reject(Error('正在進入拉力房'));return;}const timer=setTimeout(()=>{this.joining=null;reject(Error('進房逾時，請取消後再手動續接'));},8000);this.joining={resolve,reject,timer};if(!this.send({...fields,v:FRONTIER_RALLY_VERSION,...(this.aurora?{auroraRally:AURORA_RALLY_VERSION}:{}),...(this.navigatorSupported?{navigatorVersion:MERIDIAN_NAVIGATOR_VERSION}:{})}))this.rejectJoin('拉力連線尚未就緒');});}
  async enter(kind:'create'|'join'|'resume',name='',code='',average:RallyAverage=36,coursePlan?:RallyPlan,navigator=false){
   if(this.room||this.status==='connecting')throw Error('請先離開目前拉力房');if(kind==='resume'){if(!this.seat)throw Error('沒有原拉力席位');this.auto.cancel('改為手動續接');this.consent=true;this.ensureKey();const seat={...this.seat};this.joinKind='resume';await this.connect();const generation=this.generation;try{await this.request({type:'resume',code:seat.code,selfId:seat.selfId,token:seat.token,resumeKey:seat.resumeKey});if(generation!==this.generation||!this.room||this.selfId!==seat.selfId)throw Error('手動續接已取消');this.auto.restored();}catch(e){if(generation===this.generation)this.abortTransport();throw e;}return;}
-  if(coursePlan&&!parseRallyPlan(coursePlan))throw Error('分段均速或路線無效');this.auto.reset();this.consent=false;this.joinKind=kind;await this.connect();if(navigator&&!this.navigatorSupported)throw Error('伺服器尚未支援雙人領航');await this.request(kind==='create'?{type:kind,name,average,...(navigator?{navigator:true}:{}),...(coursePlan?{coursePlan}:{} )}:{type:kind,name,code});this.message=(this.room as RallyRoom|null)?.navigator?'雙人領航拉力：司機負責共用車，領航員使用路書傳送指示；共同完賽與罰分。':'全員使用同車、晴天與相同起點；友車穿透，依序通過四個計時點。';
+  if(coursePlan&&!parseRallyPlan(coursePlan))throw Error('分段均速或路線無效');this.auto.reset();this.consent=false;this.joinKind=kind;await this.connectForEntry();if(navigator&&!this.navigatorSupported)throw Error('伺服器尚未支援雙人領航');await this.request(kind==='create'?{type:kind,name,average,...(navigator?{navigator:true}:{}),...(coursePlan?{coursePlan}:{} )}:{type:kind,name,code});this.message=(this.room as RallyRoom|null)?.navigator?'雙人領航拉力：司機負責共用車，領航員使用路書傳送指示；共同完賽與罰分。':'全員使用同車、晴天與相同起點；友車穿透，依序通過四個計時點。';
  }
  command(type:'ready'|'start'|'again',ready=true){const r=this.room;if(this.controlGated||!r||this.status!=='connected')return false;return this.send({type,revision:r.revision,matchId:r.matchId,map:r.definition.map,...type==='ready'?{ready}:{}});}
  navigatorCall(code:NavigatorCall){const r=this.room,p=r?.players.find(p=>p.id===this.selfId);return !!r?.navigator&&p?.slot===r.navigator.navigatorSlot&&!r.navigator.paused&&!this.controlGated&&r.phase==='racing'&&this.send({type:'navigator-call',matchId:r.matchId,revision:r.revision,seq:r.navigator.calls+1,code,navigatorVersion:MERIDIAN_NAVIGATOR_VERSION});}
@@ -64,6 +67,6 @@ export class FrontierRallyClient{
  confirmReconnect(){const r=this.room,p=r?.players.find(p=>p.id===this.selfId);if(!this.controlGated||!r||!p||!this.seat?.resumeKey||this.confirmation||this.status!=='connected')return false;const sent=this.send({type:'confirm-resume',code:r.code,selfId:this.selfId,matchId:r.matchId,revision:r.revision,motionRevision:p.motionRevision,resumeKey:this.seat.resumeKey});if(sent){this.confirmation=setTimeout(()=>{this.confirmation=null;this.message='尚未收到確認回覆，可手動再按確認；操控仍停止。';this.changed();},2000);this.changed();}return false;}
  cancelReconnect(){this.auto.cancel('已取消自動續接；原期限內仍可手動續接。');}
  leave(){this.send({type:'leave'});this.disconnect(false);}
- disconnect(keepSeat=true){this.abortTransport();this.auto.reset();this.consent=false;this.status='idle';if(!keepSeat){this.seat=null;this.save();}this.changed();}
+ disconnect(keepSeat=true){this.startup.cancel();this.abortTransport();this.auto.reset();this.consent=false;this.status='idle';if(!keepSeat){this.seat=null;this.save();}this.changed();}
  dispose(){if(this.disposed)return;this.disconnect();this.disposed=true;this.auto.dispose();}
 }
