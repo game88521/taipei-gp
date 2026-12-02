@@ -1,3 +1,8 @@
+import {dispatchCheckpointMessage,checkpointRoomCount} from './aster-checkpoint-ledger.mjs';
+import {clearAsterPlanVotes} from './aster-party-plan.mjs';
+import {ASTER_PARTY_PLAN_VERSION} from '../shared/aster-party-plan.ts';
+import {ASTER_MIXED_VERSION} from '../shared/aster-mixed.ts';
+import {createAsterMixed,requireAsterMixed,asterMixedSnapshot,mixedBotInput} from './aster-mixed-service.mjs';
 import {PULSE_CTF_AI_VERSION,createPulseAi} from '../shared/orbit-ctf-driver.mjs';
 import {PULSE_PARTY_VERSION} from '../shared/pulse-party.ts';
 import {PULSE_TEAM_VERSION} from '../shared/pulse-team-signals.ts';
@@ -41,14 +46,14 @@ export class ExpeditionSocialService {
   send(c,m,prepared){try{if(c.ws.readyState===1&&c.ws.bufferedAmount<262144)c.ws.send(prepared?.raw??JSON.stringify(m));else if(c.ws.bufferedAmount>=262144)c.ws.close(1013,'城市社交連線過慢');}catch{c.ws.terminate?.();}}
   accept(ws){
     if(this.closed||this.clients.size>=this.maxClients){ws.close(1013,'城市社交連線已滿');return null;}
-    const c={ws,room:null,player:null,observer:false,followSlot:0,lastWatchAt:-Infinity,alive:true,window:this.now(),count:0};this.clients.add(c);this.send(c,{type:'hello',v:SOCIAL_VERSION,capabilities:{pulseAiVersion:PULSE_CTF_AI_VERSION,pulsePartyVersion:PULSE_PARTY_VERSION,teamSignalVersion:PULSE_TEAM_VERSION,cityWatchVersion:SOCIAL_WATCH_VERSION,cityReplayVersion:CITY_REPLAY_VERSION,autoResumeVersion:SOCIAL_AUTO_RESUME_VERSION,convoyVersion:CONVOY_VERSION,crownVersion:CROWN_VERSION,ctfVersion:CTF_VERSION,ctfPracticeVersion:CTF_PRACTICE_VERSION,ctfReplayVersion:CTF_REPLAY_VERSION,controlVersion:CONTROL_VERSION,orienteerVersion:ORIENTEER_VERSION,dispatchVersion:DISPATCH_VERSION,partyVersion:PARTY_VERSION,rotationVersion:MERIDIAN_ROTATION_VERSION,checkpointVersion:MERIDIAN_CHECKPOINT_VERSION}});
+    const c={ws,room:null,player:null,observer:false,followSlot:0,lastWatchAt:-Infinity,alive:true,window:this.now(),count:0};this.clients.add(c);this.send(c,{type:'hello',v:SOCIAL_VERSION,capabilities:{asterPlanVersion:ASTER_PARTY_PLAN_VERSION,asterMixedVersion:ASTER_MIXED_VERSION,pulseAiVersion:PULSE_CTF_AI_VERSION,pulsePartyVersion:PULSE_PARTY_VERSION,teamSignalVersion:PULSE_TEAM_VERSION,cityWatchVersion:SOCIAL_WATCH_VERSION,cityReplayVersion:CITY_REPLAY_VERSION,autoResumeVersion:SOCIAL_AUTO_RESUME_VERSION,convoyVersion:CONVOY_VERSION,crownVersion:CROWN_VERSION,ctfVersion:CTF_VERSION,ctfPracticeVersion:CTF_PRACTICE_VERSION,ctfReplayVersion:CTF_REPLAY_VERSION,controlVersion:CONTROL_VERSION,orienteerVersion:ORIENTEER_VERSION,dispatchVersion:DISPATCH_VERSION,partyVersion:PARTY_VERSION,rotationVersion:MERIDIAN_ROTATION_VERSION,checkpointVersion:MERIDIAN_CHECKPOINT_VERSION}});
     ws.on('pong',()=>c.alive=true);
     ws.on('message',bytes=>{if(this.closed||!this.clients.has(c))return;const now=this.now();if(now-c.window>=1000){c.window=now;c.count=0;}if(++c.count>90||bytes.length>73728){ws.close(1008,'訊息超限');return;}
-      let m;try{m=JSON.parse(String(bytes));if(!obj(m)||typeof m.type!=='string')throw Error('訊息格式無效');if(bytes.length>4096&&m.type!=='checkpoint-restore')throw Error('訊息超限');this.receive(c,m,now);}catch(e){this.send(c,{type:'error',message:String(e.message).slice(0,150),...e.code?{code:e.code}:{}});}
+      let m;try{m=JSON.parse(String(bytes));if(!obj(m)||typeof m.type!=='string')throw Error('訊息格式無效');if(bytes.length>4096&&m.type!=='checkpoint-restore')throw Error('訊息超限');dispatchCheckpointMessage(c,()=>{if(!this.closed&&this.clients.has(c))return this.receive(c,m,this.now());},e=>this.send(c,{type:'error',message:String(e.message).slice(0,150),...e.code?{code:e.code}:{}}));}catch(e){this.send(c,{type:'error',message:String(e.message).slice(0,150),...e.code?{code:e.code}:{}});}
     });ws.on('close',()=>this.drop(c));ws.on('error',()=>this.drop(c));return c;
   }
   receive(c,m,now=this.now()){
-    if(partyCheckpointReceive(this,c,m,now))return;
+    const checkpointWork=partyCheckpointReceive(this,c,m,now);if(checkpointWork)return checkpointWork;
     if(m.type==='ping'){this.send(c,{type:'pong',sentAt:m.sentAt,serverTime:now});return;}
     if(m.type==='watch'){
       if(c.room)throw Error('請先離開目前房間');if(m.v!==SOCIAL_VERSION||!socialCode(m.code)||Object.keys(m).some(k=>!['type','v','code','orienteerVersion','dispatchVersion'].includes(k)))throw Error('觀戰房間或版本無效');
@@ -59,16 +64,16 @@ export class ExpeditionSocialService {
       if(c.room)throw Error('請先離開目前房間');if(m.v!==SOCIAL_VERSION)throw seatError('VERSION_MISMATCH','城市新玩法版本不相容，請更新前後端');
       let r,p;
       if(m.type==='resume'){
-        r=this.rooms.get(m.code);if(!r)throw seatError('ROOM_GONE','原房間已結束，請重新加入');p=r.players.get(m.selfId);requireOrbitVersion(r,m);
+        r=this.rooms.get(m.code);if(!r)throw seatError('ROOM_GONE','原房間已結束，請重新加入');p=r.players.get(m.selfId);requireOrbitVersion(r,m);requireAsterMixed(r,m);
         if(r.convoy&&m.convoyVersion!==CONVOY_VERSION)throw seatError('VERSION_MISMATCH','車隊巡遊需要同步更新前後端');
         if(r.practice&&m.ctfPracticeVersion!==CTF_PRACTICE_VERSION||r.control&&m.controlVersion!==CONTROL_VERSION)throw seatError('VERSION_MISMATCH','城市新玩法需要同步更新前後端');
         if(r.ctf&&m.ctfVersion!==CTF_VERSION)throw seatError('VERSION_MISMATCH','城市搶旗需要同步更新前後端');
         if(r.crown&&m.crownVersion!==CROWN_VERSION)throw seatError('VERSION_MISMATCH','移動王冠需要同步更新前後端');
         if(r.rotation&&m.rotationVersion!==MERIDIAN_ROTATION_VERSION)throw seatError('VERSION_MISMATCH','多人輪賽需要同步更新前後端');
-        if(r.party?.pulse&&!pulseCapable(m))throw seatError('VERSION_MISMATCH','擴充派對需要所有城市玩法能力');
+        if(r.party?.schedule&&m.asterPlanVersion!==ASTER_PARTY_PLAN_VERSION)throw seatError('VERSION_MISMATCH','賽程派對需要更新前後端');if(r.party?.pulse&&!pulseCapable(m))throw seatError('VERSION_MISMATCH','擴充派對需要所有城市玩法能力');
         if(r.aiDifficulty&&m.pulseAiVersion!==PULSE_CTF_AI_VERSION)throw seatError('VERSION_MISMATCH','AI難度需要同步更新前後端');
         if(r.party&&(m.partyVersion!==PARTY_VERSION||m.convoyVersion!==CONVOY_VERSION||m.crownVersion!==CROWN_VERSION))throw seatError('VERSION_MISMATCH','好友派對需要同步更新前後端');
-        if(!p||p.outcome==='left'||m.resumeKey!==undefined&&(typeof m.resumeKey!=='string'||!/^[a-f0-9]{24}$/.test(m.resumeKey))||Object.keys(m).some(k=>!['type','v','code','selfId','token','endpoint','resumeKey','convoyVersion','crownVersion','partyVersion','rotationVersion','ctfVersion','ctfPracticeVersion','controlVersion','orienteerVersion','dispatchVersion','pulsePartyVersion','pulseAiVersion'].includes(k)))throw seatError('SEAT_REJECTED','原席位憑證或續接要求無效');
+        if(!p||p.outcome==='left'||m.resumeKey!==undefined&&(typeof m.resumeKey!=='string'||!/^[a-f0-9]{24}$/.test(m.resumeKey))||Object.keys(m).some(k=>!['type','v','code','selfId','token','endpoint','resumeKey','convoyVersion','crownVersion','partyVersion','rotationVersion','ctfVersion','ctfPracticeVersion','controlVersion','orienteerVersion','dispatchVersion','pulsePartyVersion','pulseAiVersion','asterMixedVersion','asterPlanVersion'].includes(k)))throw seatError('SEAT_REJECTED','原席位憑證或續接要求無效');
         const grant=p.resumeGrant,grantRetry=!!grant&&m.resumeKey===grant.key&&(tokenMatches(m.token,grant.oldToken)||tokenMatches(m.token,grant.newToken));
         if(grant?!grantRetry&&!(!m.resumeKey&&tokenMatches(m.token,grant.newToken)):!tokenMatches(m.token,p.token))throw seatError('SEAT_REJECTED','原席位憑證或續接批次不符');
         if(p.client)throw seatError('SEAT_BUSY','原席位仍在另一條連線，請等候釋放');
@@ -80,7 +85,7 @@ export class ExpeditionSocialService {
         if(typeof m.name!=='string'||!m.name.trim()||m.name.trim().length>20||/[\x00-\x1f\x7f<>]/.test(m.name))throw Error('暱稱請填1～20字');
         if(!SOCIAL_VEHICLES.includes(m.vehicle))throw Error('車款無效');
         if(m.type==='create'){
-          if(this.rooms.size>=this.maxRooms)throw Error('城市社交房已滿');if(!SOCIAL_MODES.includes(m.mode)||!['dry','rain','night'].includes(m.weather))throw Error('玩法或天候無效');
+          if(checkpointRoomCount(this)>=this.maxRooms)throw Error('城市社交房已滿');if(!SOCIAL_MODES.includes(m.mode)||!['dry','rain','night'].includes(m.weather))throw Error('玩法或天候無效');
           let code;do{code=Array.from(randomBytes(6),n=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[n%32]).join('');}while(this.rooms.has(code));
           if(m.mode==='convoy'&&m.convoyVersion!==CONVOY_VERSION)throw seatError('VERSION_MISMATCH','車隊巡遊需要同步更新前後端');
           if(m.mode==='crown'&&m.crownVersion!==CROWN_VERSION)throw seatError('VERSION_MISMATCH','移動王冠需要同步更新前後端');
@@ -88,21 +93,22 @@ export class ExpeditionSocialService {
           requireOrbitVersion({mode:m.mode},m);if(m.mode==='control'&&m.controlVersion!==CONTROL_VERSION)throw seatError('VERSION_MISMATCH','據點戰需要同步更新前後端');
           if(m.practice!==undefined&&m.mode!=='ctf')throw Error('只有搶旗可建立練習房');
           const practice=m.practice!==undefined?createPractice(m.practice,m.ctfPracticeVersion):null;
+          const mixed=createAsterMixed(m.mixed,m.mode,m.asterMixedVersion);if(mixed&&practice)throw Error('混合隊戰與搶旗課題不可同時啟用');
           if(m.aiDifficulty!==undefined&&!practice)throw Error('只有搶旗AI練習可選難度');const aiDifficulty=m.aiDifficulty!==undefined?createPulseAi(m.aiDifficulty,m.pulseAiVersion):null;
           const convoy=m.mode==='convoy'?createConvoy(this.world().roads,m.convoyRoute):null;
           if(m.rotation!==undefined&&(m.rotation!==true||m.mode!=='tandem'||m.rotationVersion!==MERIDIAN_ROTATION_VERSION))throw Error('多人追走版本或設定無效');
-          r={...createOrbitModes(this.world().roads,m.mode),practice,aiDifficulty,control:m.mode==='control'?createControl(this.world().roads):null,rotation:m.rotation?createRotation():null,code,hostId:'',mode:m.mode,weather:m.weather,phase:'lobby',revision:1,locked:false,runId:id(12),round:0,leg:0,startAt:null,endsAt:null,reason:'',players:new Map(),observers:new Set(),watchHistory:[],recorder:new CityReplayRecorder({source:'social',mode:m.mode}),marks:[],updatedAt:now,simAt:now,lastBroadcast:0,convoy,crown:m.mode==='crown'?createCrown():null,ctf:m.mode==='ctf'?createCtf(this.world().roads):null};resetCtf(r);resetControl(r);this.rooms.set(code,r);
+          r={...createOrbitModes(this.world().roads,m.mode),practice,mixed,aiDifficulty,control:m.mode==='control'?createControl(this.world().roads):null,rotation:m.rotation?createRotation():null,code,hostId:'',mode:m.mode,weather:m.weather,phase:'lobby',revision:1,locked:false,runId:id(12),round:0,leg:0,startAt:null,endsAt:null,reason:'',players:new Map(),observers:new Set(),watchHistory:[],recorder:new CityReplayRecorder({source:'social',mode:m.mode}),marks:[],updatedAt:now,simAt:now,lastBroadcast:0,convoy,crown:m.mode==='crown'?createCrown():null,ctf:m.mode==='ctf'?createCtf(this.world().roads):null};resetCtf(r);resetControl(r);this.rooms.set(code,r);
         }else{if(!socialCode(m.code))throw Error('請填六碼房間碼');r=this.rooms.get(m.code);if(!r||r.phase!=='lobby'&&!(r.mode==='cruise'&&r.phase==='running'))throw Error('房間不存在或正在比賽');if(r.locked)throw Error('房主已鎖定新加入；原席位仍可續接');if(r.convoy&&m.convoyVersion!==CONVOY_VERSION)throw seatError('VERSION_MISMATCH','車隊巡遊需要同步更新前後端');if(r.ctf&&m.ctfVersion!==CTF_VERSION)throw seatError('VERSION_MISMATCH','城市搶旗需要同步更新前後端');
         if(r.crown&&m.crownVersion!==CROWN_VERSION)throw seatError('VERSION_MISMATCH','移動王冠需要同步更新前後端');if(r.practice&&m.ctfPracticeVersion!==CTF_PRACTICE_VERSION||r.control&&m.controlVersion!==CONTROL_VERSION)throw seatError('VERSION_MISMATCH','城市新玩法需要同步更新前後端');}
-        if(r.aiDifficulty&&m.pulseAiVersion!==PULSE_CTF_AI_VERSION)throw seatError('VERSION_MISMATCH','AI難度需要同步更新前後端');requireOrbitVersion(r,m);if(r.party)throw Error('這次派對已鎖定原隊伍；請房主結束派對後再加入新隊員');
+        if(r.aiDifficulty&&m.pulseAiVersion!==PULSE_CTF_AI_VERSION)throw seatError('VERSION_MISMATCH','AI難度需要同步更新前後端');requireOrbitVersion(r,m);requireAsterMixed(r,m);if(r.party)throw Error('這次派對已鎖定原隊伍；請房主結束派對後再加入新隊員');
         if(r.rotation&&m.rotationVersion!==MERIDIAN_ROTATION_VERSION)throw Error('請更新後加入多人輪賽');
         if(r.practice&&r.players.size>=2)throw Error('練習房最多兩位真人，其他席位由AI補足');
         if(r.players.size>=(r.mode==='tandem'&&!r.rotation?2:4))throw Error('房間已滿');
         const slot=(r.practice?[0,2]:[0,1,2,3]).find(s=>![...r.players.values()].some(q=>q.slot===s));
         p={id:id(10),token:id(32),resumeGrant:null,resumeExpiresAt:null,lastConfirmedResume:null,name:m.name.trim(),slot,vehicle:m.vehicle,client:null,ready:false,car:new FreeCar(),role:'driver',input:idle(),queue:[],received:0,ack:0,epoch:0,lastInputAt:now,disconnectedAt:null,points:0,combo:0,maxCombo:0,captureMs:0,outcome:'',contactUntil:0,lastMarkAt:-Infinity,recoverAt:-Infinity};
-        p.pulsePartyCapable=pulseCapable(m);p.partyCapable=m.partyVersion===PARTY_VERSION&&m.convoyVersion===CONVOY_VERSION&&m.crownVersion===CROWN_VERSION;resetConvoyPlayer(p);r.players.set(p.id,p);if(r.orienteer)resetOrbitModes(r);if(!r.hostId)r.hostId=p.id;this.place(r,p);r.revision++;if(r.phase==='lobby')for(const q of r.players.values())q.ready=false;
+        p.asterPlanCapable=m.asterPlanVersion===ASTER_PARTY_PLAN_VERSION;p.pulsePartyCapable=pulseCapable(m);p.partyCapable=m.partyVersion===PARTY_VERSION&&m.convoyVersion===CONVOY_VERSION&&m.crownVersion===CROWN_VERSION;resetConvoyPlayer(p);r.players.set(p.id,p);if(r.orienteer)resetOrbitModes(r);if(!r.hostId)r.hostId=p.id;this.place(r,p);r.revision++;if(r.phase==='lobby')for(const q of r.players.values())q.ready=false;
       }
-      p.pulsePartyCapable=pulseCapable(m);p.client=c;if(r.rotation&&m.type==='resume')p.rotationConfirm=false;if((r.ctf||r.control||r.orienteer||r.dispatch)&&m.type==='resume')p.ctfConfirm=false;p.disconnectedAt=null;p.input=idle();p.queue=[];p.received=p.ack;c.player=p;c.room=r;r.updatedAt=now;
+      p.asterPlanCapable=m.asterPlanVersion===ASTER_PARTY_PLAN_VERSION;p.pulsePartyCapable=pulseCapable(m);p.client=c;if(r.rotation&&m.type==='resume')p.rotationConfirm=false;if((r.ctf||r.control||r.orienteer||r.dispatch)&&m.type==='resume')p.ctfConfirm=false;p.disconnectedAt=null;p.input=idle();p.queue=[];p.received=p.ack;c.player=p;c.room=r;r.updatedAt=now;
       if(r.phase==='running'){this.record(r,now);r.recorder.event(now,m.type==='resume'?'reconnect':'join',[p.id]);}
       this.send(c,{type:'welcome',selfId:p.id,token:p.token,room:this.snapshot(r,now),replay:r.recorder.descriptor()});this.broadcast(r,now);return;
     }
@@ -151,7 +157,7 @@ export class ExpeditionSocialService {
       if(r.mode!=='cruise'||!['lobby','running'].includes(r.phase)||Object.keys(m).some(k=>!['type','vehicle','weather'].includes(k)))throw Error('只有巡航可更換車款與天候');
       if(m.vehicle!==undefined&&!SOCIAL_VEHICLES.includes(m.vehicle)||m.weather!==undefined&&(!['dry','rain','night'].includes(m.weather)||p.id!==r.hostId))throw Error('車款無效，或非房主更改天候');
       if(m.vehicle!==undefined&&Math.hypot(p.car.vx,p.car.vz)>2)throw Error('請先低速停車再換車');
-      if(m.weather!==undefined){if(m.weather!==r.weather)r.recorder.event(now,'weather');r.weather=m.weather;}
+      if(m.weather!==undefined){if(m.weather!==r.weather)r.recorder.event(now,'weather');r.weather=m.weather;if(r.party?.schedule?.current)r.party.schedule.current.weather=m.weather;}
       if(m.vehicle!==undefined&&m.vehicle!==p.vehicle){p.vehicle=m.vehicle;this.place(r,p);}
       for(const q of r.players.values())q.car.spec=this.world().spec(q.vehicle,r.weather==='rain');
       this.broadcast(r,now);return;
@@ -170,13 +176,14 @@ export class ExpeditionSocialService {
     if(m.type==='ready'){if(r.phase!=='lobby'||m.revision!==r.revision||typeof m.ready!=='boolean')throw Error('房間已更新，請重新準備');p.ready=m.ready;this.broadcast(r,now);return;}
     if(m.type==='start'){
       if(r.party&&r.party.rounds.length>=PARTY_ROUND_LIMIT)throw Error('派對已完成20場，請先下載成績並結束派對');
-      if(p.id!==r.hostId||r.phase!=='lobby'||m.revision!==r.revision||r.players.size<(r.practice?1:r.ctf||r.control||r.dispatch?4:r.rotation?3:r.mode==='cruise'||r.orienteer?1:2)||![...r.players.values()].every(q=>q.client&&q.ready))throw Error('需由房主等待所有人準備後起跑');
-      if(r.practice){r.practice.completed=false;this.populatePractice(r,now);}
+      if(p.id!==r.hostId||r.phase!=='lobby'||m.revision!==r.revision||r.players.size<(r.practice?1:r.mixed?2:r.ctf||r.control||r.dispatch?4:r.rotation?3:r.mode==='cruise'||r.orienteer?1:2)||![...r.players.values()].every(q=>q.client&&q.ready))throw Error('需由房主等待所有人準備後起跑');
+      if(r.mixed&&[...r.players.values()].filter(q=>!q.bot).length<2)throw Error('混合隊戰至少兩位真人');
+      if(r.practice||r.mixed){if(r.practice)r.practice.completed=false;this.populatePractice(r,now);}
       r.recorder.reset();r.recorder=new CityReplayRecorder({source:'social',mode:r.mode});r.round++;r.leg=0;r.runId=id(12);r.phase='countdown';r.startAt=now+3000;r.endsAt=r.startAt+(r.mode==='tandem'?60000:r.orienteer||r.dispatch?ORBIT_CITY_DURATION_MS:r.mode==='chase'||r.crown||r.ctf||r.control?CROWN_DURATION_MS:1800000);r.reason='';r.simAt=r.startAt;
       resetOrbitModes(r);rotationStart(r);resetConvoy(r);resetCrown(r,true);resetCtf(r);resetControl(r);this.assign(r);for(const q of r.players.values()){q.points=q.combo=q.maxCombo=q.captureMs=0;q.outcome='';this.place(r,q);}this.record(r,now);r.recorder.event(now,'round');if(r.crown)r.recorder.event(now,'crown',[[...r.players.values()].find(q=>q.slot===r.crown.holderSlot).id],'crown-start');this.broadcast(r,now);return;
     }
-    if(m.type==='again'){if(p.id!==r.hostId||r.phase!=='finished')throw Error('結束後由房主再開一輪');r.recorder.reset();r.recorder=new CityReplayRecorder({source:'social',mode:r.mode});r.phase='lobby';r.runId=id(12);r.revision++;r.startAt=r.endsAt=null;r.reason='';r.leg=0;if(r.party){r.party.votes.clear();r.party.ballot++;}
-      if(r.practice){for(const q of r.players.values())if(q.bot)r.players.delete(q.id);r.practice.completed=false;}
+    if(m.type==='again'){if(p.id!==r.hostId||r.phase!=='finished')throw Error('結束後由房主再開一輪');r.recorder.reset();r.recorder=new CityReplayRecorder({source:'social',mode:r.mode});r.phase='lobby';r.runId=id(12);r.revision++;r.startAt=r.endsAt=null;r.reason='';r.leg=0;if(r.party){r.party.votes.clear();clearAsterPlanVotes(r);r.party.ballot++;}
+      if(r.practice||r.mixed){for(const q of r.players.values())if(q.bot)r.players.delete(q.id);if(r.practice)r.practice.completed=false;}
       if(r.rotation)r.rotation=createRotation();resetOrbitModes(r);resetControl(r);resetConvoy(r);resetCrown(r);resetCtf(r);for(const q of r.players.values()){q.ready=false;q.role='driver';q.points=q.combo=q.maxCombo=q.captureMs=0;q.outcome='';this.place(r,q);}this.broadcast(r,now);return;}
     if(m.type==='mark'){
       const station=COOP_STATIONS.find(s=>s.id===m.stationId);
@@ -205,7 +212,7 @@ export class ExpeditionSocialService {
   }
   populatePractice(r,now){for(const slot of[0,1,2,3])if(![...r.players.values()].some(p=>p.slot===slot)){const p={id:id(10),token:'',bot:true,name:'AI練習車'+(slot+1),slot,vehicle:'sedan',client:null,ready:true,car:new FreeCar(),role:'driver',input:idle(),queue:[],received:0,ack:0,epoch:0,lastInputAt:now,disconnectedAt:null,points:0,combo:0,maxCombo:0,captureMs:0,outcome:'',contactUntil:0,lastMarkAt:-Infinity,recoverAt:-Infinity,resumeGrant:null};r.players.set(p.id,p);}}
   snapshot(r,now=this.now()){return{v:SOCIAL_VERSION,code:r.code,hostId:r.hostId,mode:r.mode,weather:r.weather,phase:r.phase,revision:r.revision,locked:r.locked,runId:r.runId,round:r.round,leg:r.leg,serverTime:now,startAt:r.startAt,endsAt:r.endsAt,reason:r.reason,...rotationSnapshot(r),...r.party?{party:partySnapshot(r)}:{},
-    ...orbitModeSnapshot(r),...r.practice?{practice:{...r.practice}}:{},...r.aiDifficulty?{aiDifficulty:r.aiDifficulty}:{},...r.control?{control:controlSnapshot(r)}:{},players:[...r.players.values()].map(p=>({...p.bot?{bot:true}:{},id:p.id,name:p.name,slot:p.slot,vehicle:p.vehicle,connected:!!(p.client||p.bot),ready:p.ready,role:p.role,pose:pose(p.car),ack:p.ack,epoch:p.epoch,points:Math.round(p.points*10)/10,combo:Math.round(p.combo*10)/10,maxCombo:Math.round(p.maxCombo*10)/10,captureMs:Math.min(2000,Math.round(p.captureMs)),outcome:p.outcome})),marks:r.marks.filter(m=>m.expiresAt>now),...r.convoy?{convoy:convoySnapshot(r)}:{},...r.crown?{crown:crownSnapshot(r)}:{},...r.ctf?{ctf:ctfSnapshot(r)}:{}};}
+    ...orbitModeSnapshot(r),...asterMixedSnapshot(r),...r.practice?{practice:{...r.practice}}:{},...r.aiDifficulty?{aiDifficulty:r.aiDifficulty}:{},...r.control?{control:controlSnapshot(r)}:{},players:[...r.players.values()].map(p=>({...p.bot?{bot:true}:{},id:p.id,name:p.name,slot:p.slot,vehicle:p.vehicle,connected:!!(p.client||p.bot),ready:p.ready,role:p.role,pose:pose(p.car),ack:p.ack,epoch:p.epoch,points:Math.round(p.points*10)/10,combo:Math.round(p.combo*10)/10,maxCombo:Math.round(p.maxCombo*10)/10,captureMs:Math.min(2000,Math.round(p.captureMs)),outcome:p.outcome})),marks:r.marks.filter(m=>m.expiresAt>now),...r.convoy?{convoy:convoySnapshot(r)}:{},...r.crown?{crown:crownSnapshot(r)}:{},...r.ctf?{ctf:ctfSnapshot(r)}:{}};}
   watchSnapshot(r,c,now=this.now()){
     const delayed=!socialCooperative(r.mode)&&['countdown','running'].includes(r.phase),frame=delayed?[...r.watchHistory].reverse().find(frame=>frame.runId===r.runId&&frame.at<=now-SOCIAL_WATCH_DELAY_MS):null;
     const players=delayed?(frame?.players??[]):[...r.players.values()].map(p=>({name:p.name,slot:p.slot,vehicle:p.vehicle,connected:!!p.client,role:p.role,points:Math.round(p.points*10)/10,maxCombo:Math.round(p.maxCombo*10)/10,outcome:p.outcome,pose:pose(p.car)}));
@@ -227,7 +234,7 @@ export class ExpeditionSocialService {
     const w=this.world(),old=r.convoy?new Map([...r.players.values()].map(p=>[p.id,{x:p.car.x,y:p.car.y,z:p.car.z}])):null;FreeCar.surface=w.surfaceAt;
     for(const p of r.players.values()){
       if(p.outcome||!rotationCanDrive(r,p))continue;if(p.queue.length){p.input=p.queue.shift();p.ack=p.input.seq;}
-      if(p.bot){p.input=practiceInput(r,p,w.roads,at);p.lastInputAt=at;}
+      if(p.bot){p.input=r.mixed?mixedBotInput(this,r,p,w.roads,at):practiceInput(r,p,w.roads,at);p.lastInputAt=at;}
       const fresh=(p.client||p.bot)&&p.input.active&&at-p.lastInputAt<700,inp=fresh?p.input:idle();
       p.car.drift=!!(inp.handbrake&&Math.abs(p.car.v)>8);p.car.update(1/60,inp.steer,inp.throttle,inp.brake,w.collider);
       if(!fresh){p.queue=[];p.car.vx*=.8;p.car.vz*=.8;p.car.w*=.8;if(Math.hypot(p.car.vx,p.car.vz)<.2)p.car.vx=p.car.vz=p.car.w=0;}
@@ -268,7 +275,7 @@ export class ExpeditionSocialService {
       r.marks=r.marks.filter(m=>r.players.has(m.playerId));
       if(!r.players.size||[...r.players.values()].filter(p=>!p.bot).every(p=>!p.client&&p.disconnectedAt!==null&&now>seatExpires(p))){this.closeObservers(r);partyCheckpointForget(this,r);this.rooms.delete(r.code);continue;}
       if(!r.restoredCheckpoint&&!r.players.get(r.hostId)?.client){const next=[...r.players.values()].find(p=>p.client)?.id??r.players.keys().next().value;if(next!==r.hostId){r.hostId=next;r.revision++;}}
-      if(r.phase==='countdown'&&![...r.players.values()].every(p=>(p.client||p.bot)&&p.ready)){r.phase='lobby';r.startAt=r.endsAt=null;r.revision++;resetOrbitModes(r);resetCrown(r);resetCtf(r);resetControl(r);if(r.practice)for(const p of r.players.values())if(p.bot)r.players.delete(p.id);for(const p of r.players.values())p.ready=false;this.broadcast(r,now);}
+      if(r.phase==='countdown'&&![...r.players.values()].every(p=>(p.client||p.bot)&&p.ready)){r.phase='lobby';r.startAt=r.endsAt=null;r.revision++;resetOrbitModes(r);resetCrown(r);resetCtf(r);resetControl(r);if(r.practice||r.mixed)for(const p of r.players.values())if(p.bot)r.players.delete(p.id);for(const p of r.players.values())p.ready=false;this.broadcast(r,now);}
       if(r.phase==='countdown'&&now>=r.startAt){r.phase='running';r.simAt=r.startAt;this.broadcast(r,now);}
       if(r.phase==='running'){
         if(r.mode==='tandem'&&[...r.players.values()].some(p=>!p.client)){this.finish(r,'left',now);continue;}

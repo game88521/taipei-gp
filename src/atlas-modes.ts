@@ -1,6 +1,6 @@
 export type AtlasGroup = 'solo' | 'online' | 'coop' | 'local';
 export const ATLAS_MODE_KEY = 'taipei-gp-mode-browser-v1';
-export interface AtlasMode { id: string; name: string; group: AtlasGroup; players: string; devices: string; duration: string; target: string; section?: string; cityOnly?: boolean; variant?:string; keywords?:string }
+export interface AtlasMode { id: string; name: string; group: AtlasGroup; players: string; devices: string; duration: string; target: string; section?: string; cityOnly?: boolean; variant?:string; keywords?:string;playerCounts?:readonly number[] }
 export const ATLAS_MODES: readonly AtlasMode[] = [
   { id:'free', name:'自由駕駛', group:'solo', players:'1人', devices:'鍵盤／觸控／手把', duration:'不限時', target:'btn-free' },
   { id:'taxi', name:'計程車載客', group:'solo', players:'1人', devices:'鍵盤／觸控／手把', duration:'依行程', target:'btn-taxi' },
@@ -51,6 +51,8 @@ export const ATLAS_MODES: readonly AtlasMode[] = [
   { id:'orienteer', name:'城市積分定向賽・好友', group:'online', players:'2～4人', devices:'鍵盤／觸控／手把', duration:'5分鐘', target:'btn-expedition-social', variant:'orienteer', keywords:'自由站序 分值 積分 探索 規劃 限時返回 終點' },
   { id:'dispatch', name:'2對2競爭搶單配送', group:'online', players:'4人', devices:'鍵盤／觸控／手把', duration:'5分鐘', target:'btn-expedition-social', variant:'dispatch', keywords:'四人 共享訂單 搶單 配送 運費 隊伍 收入' },
   {id:'survival-solo',name:'時間補給生存路線',group:'solo',players:'1人',devices:'鍵盤／觸控／手把',duration:'逐段延長，最多12分鐘',target:'btn-expedition-social',variant:'survival-solo',keywords:'單人 真離線 檢查門 加時 補給 生存 固定種子'},
+  {id:'shared-drive',name:'一車雙控合作競速',group:'coop',players:'2或4人',playerCounts:[2,4],devices:'鍵盤／觸控／手把',duration:'最多6分鐘',target:'btn-aster-games',variant:'dual',cityOnly:true,keywords:'雙控 方向手 油煞手 換手 合作 兩隊'},
+  {id:'ai-escort',name:'AI目標車合作護送',group:'coop',players:'1～4人＋獨立AI目標車',devices:'鍵盤／觸控／手把',duration:'最多6分鐘',target:'btn-aster-games',variant:'escort',cityOnly:true,keywords:'NPC 護送 開路 安全值 合作'},
 ];
 export interface AtlasModePreferences { v:1; favorites:string[]; recent:string[] }
 const ids = new Set(ATLAS_MODES.map(m=>m.id));
@@ -70,14 +72,14 @@ export function atlasPlayerRange(mode:AtlasMode):readonly[number,number] {
   if(mode.id==='ctf-practice')return[1,2];
   if(mode.id==='tandem-rotation')return[3,4];
   if(mode.id==='weekly-cup')return[1,16];
-  return ['race','cruise','hunt-friends'].includes(mode.id)?[1,4]:[2,4];
+  return ['race','cruise','hunt-friends','ai-escort'].includes(mode.id)?[1,4]:[2,4];
 }
 /** A planning aid, not a measured completion-time promise. Unknown rules remain unranked. */
 export function atlasPlanningMinutes(mode:AtlasMode,players:number|null):number|null {
   if(['free','tt','passport'].includes(mode.id))return 5; // Player may stop at any time.
   if(['drift','school','tandem-practice'].includes(mode.id))return 5;
   if(['chase','crown','tandem','ctf','control','ctf-practice','ctf-offline'].includes(mode.id))return 5;
-  if(['orienteer-solo','orienteer','dispatch'].includes(mode.id))return 10;
+  if(['shared-drive','ai-escort','orienteer-solo','orienteer','dispatch'].includes(mode.id))return 10;
   if(mode.id==='tandem-rotation')return players===3?10:20;
   if(['navigator','friend-rally','city-race'].includes(mode.id))return 15;
   if(mode.id==='endurance')return 15;
@@ -93,7 +95,7 @@ export function atlasBudgetLabel(mode:AtlasMode,planning:AtlasModePlanning):stri
 }
 export function findAtlasModes(query:string, group:string, prefs:AtlasModePreferences,planning:AtlasModePlanning={players:null,minutes:null}) {
   const words=query.trim().normalize('NFKC').toLocaleLowerCase().split(/\s+/).filter(Boolean);
-  const rows=ATLAS_MODES.filter(m=>{const range=atlasPlayerRange(m);return(group==='all'||group==='favorites'&&prefs.favorites.includes(m.id)||group==='recent'&&prefs.recent.includes(m.id)||m.group===group)&&(planning.players===null||planning.players>=range[0]&&planning.players<=range[1])&&words.every(w=>`${m.name} ${m.players} ${m.devices} ${m.keywords??''} ${Array.from({length:range[1]-range[0]+1},(_,i)=>`${range[0]+i}人`).join(' ')}`.normalize('NFKC').toLocaleLowerCase().includes(w));});
+  const rows=ATLAS_MODES.filter(m=>{const range=atlasPlayerRange(m);return(group==='all'||group==='favorites'&&prefs.favorites.includes(m.id)||group==='recent'&&prefs.recent.includes(m.id)||m.group===group)&&(planning.players===null||(m.playerCounts?m.playerCounts.includes(planning.players):planning.players>=range[0]&&planning.players<=range[1]))&&words.every(w=>`${m.name} ${m.players} ${m.devices} ${m.keywords??''} ${(m.playerCounts??Array.from({length:range[1]-range[0]+1},(_,i)=>range[0]+i)).map(n=>`${n}人`).join(' ')}`.normalize('NFKC').toLocaleLowerCase().includes(w));});
   if(planning.minutes!==null&&group!=='recent'){const budget=planning.minutes;rows.sort((a,b)=>{const rank=(m:AtlasMode)=>{const n=atlasPlanningMinutes(m,planning.players);return n===null?1:n<=budget?0:2;};return rank(a)-rank(b);});}
   return group==='recent' ? rows.sort((a,b)=>prefs.recent.indexOf(a.id)-prefs.recent.indexOf(b.id)) : rows;
 }

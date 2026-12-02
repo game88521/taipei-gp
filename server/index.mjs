@@ -1,4 +1,13 @@
+import {AsterGamesService} from './aster-games-service.mjs';
+import {ASTER_GAMES_VERSION} from '../shared/aster-games.ts';
+import {ASTER_PARTY_PLAN_VERSION} from '../shared/aster-party-plan.ts';
 import {ORIENTEER_VERSION,DISPATCH_VERSION} from '../shared/orbit-city-modes.ts';
+import {AsterCheckpointLedger,ASTER_CHECKPOINT_VERSION} from './aster-checkpoint-ledger.mjs';
+import {createStore} from './lantern-persistence.mjs';
+import {PULSE_CTF_AI_VERSION} from '../shared/orbit-ctf-driver.mjs';
+import {PULSE_PARTY_VERSION} from '../shared/pulse-party.ts';
+import {PULSE_TEAM_VERSION} from '../shared/pulse-team-signals.ts';
+import {ASTER_MIXED_VERSION} from '../shared/aster-mixed.ts';
 import {CTF_PRACTICE_VERSION,CONTROL_VERSION,CTF_REPLAY_VERSION} from '../shared/prism-city-modes.ts';
 import {PRISM_STORY_VERSION} from '../shared/prism-story-coop.ts';
 import {PrismStoryService} from './prism-story-service.mjs';
@@ -48,8 +57,10 @@ function originsOf(value) {
 export function createMultiplayerServer(options = {}) {
   const capacity=atlasCapacity(options.capacityEnv??process.env),runtime=new AtlasRuntime();
   const allowedOrigins = originsOf(options.allowedOrigins ?? process.env.ALLOWED_ORIGINS ?? DEFAULT_ORIGINS);
-  const checkpoints=options.checkpoints??new MeridianCheckpoints({key:options.meridianCheckpointKey??process.env.MERIDIAN_CHECKPOINT_SECRET,now:options.now??Date.now});
-  const service = new RoomService({maxRooms:capacity.gpRooms,maxClients:capacity.connections, ...options.roomOptions, checkpoints, now: options.now ?? Date.now });
+  const checkpointLedger=options.checkpointLedger??new AsterCheckpointLedger({store:options.checkpointPersistence?.store??createStore(options.checkpointPersistence)});
+  const checkpoints=options.checkpoints??new MeridianCheckpoints({key:options.meridianCheckpointKey??process.env.MERIDIAN_CHECKPOINT_SECRET,ledger:checkpointLedger,now:options.now??Date.now});
+  const service = new RoomService({maxRooms:capacity.gpRooms,maxClients:capacity.connections, ...options.roomOptions, checkpoints,checkpointLedger, now: options.now ?? Date.now });
+  const gitCandidate=options.gitCommit??process.env.RENDER_GIT_COMMIT??process.env.VERCEL_GIT_COMMIT_SHA??process.env.GITHUB_SHA,gitCommit=typeof gitCandidate==='string'&&/^[a-f0-9]{40}$/i.test(gitCandidate)?gitCandidate.toLowerCase():null;
   const cityRaceService = new SummitCityRaceService({maxRooms:capacity.cityRooms,maxClients:capacity.connections, ...options.cityRaceOptions, now: options.now ?? Date.now });
   const coopService = new NexusCoopService({maxRooms:capacity.coopRooms,maxClients:capacity.connections, worldFactory:()=>cityRaceService.world(), ...options.coopOptions, now: options.now ?? Date.now });
   const socialService = new ExpeditionSocialService({maxRooms:Math.min(2,capacity.cityRooms),maxClients:capacity.connections,worldFactory:()=>cityRaceService.world(),...options.socialOptions,checkpoints,now:options.now??Date.now});
@@ -57,7 +68,8 @@ export function createMultiplayerServer(options = {}) {
   const rallyService = new FrontierRallyService({maxRooms:Math.min(2,capacity.cityRooms),maxClients:capacity.connections,worldFactory:()=>cityRaceService.world(),...options.rallyOptions,now:options.now??Date.now});
   const missionService=new MeridianCityService({maxRooms:Math.min(2,capacity.cityRooms),maxClients:capacity.connections,worldFactory:()=>cityRaceService.world(),...options.missionOptions,now:options.now??Date.now});
   const branchService=new PrismStoryService({maxRooms:Math.min(2,capacity.cityRooms),maxClients:capacity.connections,worldFactory:()=>cityRaceService.world(),...options.branchOptions,now:options.now??Date.now});
-  const services = new Map([['/ws',service],['/coop',coopService],['/city-race',cityRaceService],['/city-social',socialService],['/city-duty',dutyService],['/city-rally',rallyService],['/city-mission',missionService],['/city-branch',branchService]]);
+  const gamesService=new AsterGamesService({maxRooms:Math.min(2,capacity.cityRooms),maxClients:capacity.connections,worldFactory:()=>cityRaceService.world(),...options.gamesOptions,now:options.now??Date.now});
+  const services = new Map([['/ws',service],['/coop',coopService],['/city-race',cityRaceService],['/city-social',socialService],['/city-duty',dutyService],['/city-rally',rallyService],['/city-mission',missionService],['/city-branch',branchService],['/city-games',gamesService]]);
   const connectionLimit=Math.min(capacity.connections,service.maxClients);
   const connections=()=>[...services.values()].reduce((n,s)=>n+s.clients.size,0);
   // Parse/build the shared 184-tile city before listen() or any simulation
@@ -74,7 +86,8 @@ export function createMultiplayerServer(options = {}) {
     if (diagnostics(req, res)) return;
     if (req.method === 'GET' && req.url === '/health') {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ status: 'ok', orbit:{orienteerVersion:ORIENTEER_VERSION,dispatchVersion:DISPATCH_VERSION}, prism:{ctfPracticeVersion:CTF_PRACTICE_VERSION,controlVersion:CONTROL_VERSION,ctfReplayVersion:CTF_REPLAY_VERSION,storyVersion:PRISM_STORY_VERSION}, lantern:{ctfVersion:CTF_VERSION}, harbor:{networkPauseVersion:HARBOR_NETWORK_VERSION}, continuation:{stationOnly:true,liveRacePersistence:false,meridianPersistentSigning:checkpoints.persistentSigning,seriesPersistentSigning:service.checkpoints.persistent}, meridian:{rotationVersion:MERIDIAN_ROTATION_VERSION,navigatorVersion:MERIDIAN_NAVIGATOR_VERSION,cityVersion:MERIDIAN_CITY_VERSION,racingVersion:MERIDIAN_RACING_VERSION,checkpointVersion:checkpoints.version,persistentSigning:checkpoints.persistentSigning},cityMission:{version:MERIDIAN_CITY_VERSION,rooms:missionService.rooms.size,connections:missionService.clients.size},aurora:{partyVersion:PARTY_VERSION,crewTeamVersion:CREW_TEAM_VERSION,auroraCupVersion:AURORA_CUP_VERSION,auroraRallyVersion:AURORA_RALLY_VERSION}, version: PROTOCOL_VERSION, physics: PHYSICS_VERSION, catalogStamp: CATALOG_STAMP, rooms: service.rooms.size, connections: service.clients.size, totalConnections:connections(),coop: { version: COOP_VERSION, rooms: coopService.rooms.size, connections: coopService.clients.size }, cityRace: { version: CITY_RACE_VERSION, rooms: cityRaceService.rooms.size, connections: cityRaceService.clients.size },citySocial:{version:SOCIAL_VERSION,rooms:socialService.rooms.size,connections:socialService.clients.size},cityDuty:{version:EXPEDITION_DUTY_VERSION,rooms:dutyService.rooms.size,connections:dutyService.clients.size},cityRally:{version:FRONTIER_RALLY_VERSION,rooms:rallyService.rooms.size,connections:rallyService.clients.size},capacity:{gpRooms:service.maxRooms,coopRooms:coopService.maxRooms,cityRooms:cityRaceService.maxRooms,socialRooms:socialService.maxRooms,dutyRooms:dutyService.maxRooms,rallyRooms:rallyService.maxRooms,missionRooms:missionService.maxRooms,connections:connectionLimit},runtime:runtime.snapshot() }));
+      const release={gitCommit,pulse:{aiVersion:PULSE_CTF_AI_VERSION,partyVersion:PULSE_PARTY_VERSION,teamSignalVersion:PULSE_TEAM_VERSION},aster:{recoveryVersion:'aster-recovery-v1',checkpointVersion:ASTER_CHECKPOINT_VERSION,mixedVersion:ASTER_MIXED_VERSION},checkpointPersistence:{...checkpointLedger.capability(),meridianSigning:checkpoints.persistentSigning,seriesSigning:service.checkpoints.persistent,meridianRestartContinuation:checkpointLedger.persistent&&checkpoints.persistentSigning,seriesRestartContinuation:checkpointLedger.persistent&&service.checkpoints.persistent}};
+      res.end(JSON.stringify({ status: 'ok',cityGames:{version:ASTER_GAMES_VERSION,rooms:gamesService.rooms.size,connections:gamesService.clients.size},asterPartyPlanVersion:ASTER_PARTY_PLAN_VERSION, ...release, orbit:{orienteerVersion:ORIENTEER_VERSION,dispatchVersion:DISPATCH_VERSION}, prism:{ctfPracticeVersion:CTF_PRACTICE_VERSION,controlVersion:CONTROL_VERSION,ctfReplayVersion:CTF_REPLAY_VERSION,storyVersion:PRISM_STORY_VERSION}, lantern:{ctfVersion:CTF_VERSION}, harbor:{networkPauseVersion:HARBOR_NETWORK_VERSION}, continuation:{stationOnly:true,liveRacePersistence:false,meridianPersistentSigning:checkpoints.persistentSigning,seriesPersistentSigning:service.checkpoints.persistent}, meridian:{rotationVersion:MERIDIAN_ROTATION_VERSION,navigatorVersion:MERIDIAN_NAVIGATOR_VERSION,cityVersion:MERIDIAN_CITY_VERSION,racingVersion:MERIDIAN_RACING_VERSION,checkpointVersion:checkpoints.version,persistentSigning:checkpoints.persistentSigning},cityMission:{version:MERIDIAN_CITY_VERSION,rooms:missionService.rooms.size,connections:missionService.clients.size},aurora:{partyVersion:PARTY_VERSION,crewTeamVersion:CREW_TEAM_VERSION,auroraCupVersion:AURORA_CUP_VERSION,auroraRallyVersion:AURORA_RALLY_VERSION}, version: PROTOCOL_VERSION, physics: PHYSICS_VERSION, catalogStamp: CATALOG_STAMP, rooms: service.rooms.size, connections: service.clients.size, totalConnections:connections(),coop: { version: COOP_VERSION, rooms: coopService.rooms.size, connections: coopService.clients.size }, cityRace: { version: CITY_RACE_VERSION, rooms: cityRaceService.rooms.size, connections: cityRaceService.clients.size },citySocial:{version:SOCIAL_VERSION,rooms:socialService.rooms.size,connections:socialService.clients.size},cityDuty:{version:EXPEDITION_DUTY_VERSION,rooms:dutyService.rooms.size,connections:dutyService.clients.size},cityRally:{version:FRONTIER_RALLY_VERSION,rooms:rallyService.rooms.size,connections:rallyService.clients.size},capacity:{gpRooms:service.maxRooms,coopRooms:coopService.maxRooms,cityRooms:cityRaceService.maxRooms,socialRooms:socialService.maxRooms,dutyRooms:dutyService.maxRooms,rallyRooms:rallyService.maxRooms,missionRooms:missionService.maxRooms,connections:connectionLimit},runtime:runtime.snapshot() }));
     } else { res.writeHead(404); res.end(); }
   });
   httpServer.headersTimeout = 10_000; httpServer.requestTimeout = 10_000;
@@ -116,6 +129,8 @@ export function createMultiplayerServer(options = {}) {
     timers.push(setInterval(()=>missionService.heartbeat(),5000));
     timers.push(setInterval(()=>{if(branchService.rooms.size||branchService.clients.size)runtime.run('cityBranch',()=>branchService.tick());},1000/60));
     timers.push(setInterval(()=>branchService.heartbeat(),5000));
+    timers.push(setInterval(()=>{if(gamesService.rooms.size||gamesService.clients.size)runtime.run('cityGames',()=>gamesService.tick());},1000/60));
+    timers.push(setInterval(()=>gamesService.heartbeat(),5000));
     for (const timer of timers) timer.unref();
   }
   let closing;
@@ -132,6 +147,7 @@ export function createMultiplayerServer(options = {}) {
       rallyService.close();
       missionService.close();
       branchService.close();
+      gamesService.close();
       for (const ws of wss.clients) ws.terminate();
       await new Promise((resolve) => wss.close(resolve));
       if (httpServer.listening) await new Promise((resolve, reject) => httpServer.close((error) => error ? reject(error) : resolve()));
@@ -139,7 +155,7 @@ export function createMultiplayerServer(options = {}) {
     })();
     return closing;
   }
-  return { httpServer, wss, service, coopService, cityRaceService, socialService,dutyService,rallyService,missionService,branchService,checkpoints,runtime, capacity, close };
+  return { httpServer, wss, service, coopService, cityRaceService, socialService,dutyService,rallyService,missionService,branchService,gamesService,checkpoints,runtime, capacity, close };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

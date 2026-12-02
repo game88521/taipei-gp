@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {writeAsterRecovery,readAsterRecovery,asterRecoveryMessage,clearAsterRecovery,ASTER_RECOVERY_KEY} from '../../src/aster-recovery.ts';
+const rows=new Map(),storage={getItem:key=>rows.get(key)??null,setItem:(key,value)=>rows.set(key,value),removeItem:key=>rows.delete(key)},now=100000;
+const hint={path:'/',target:'social',message:'原席確認',seatDeadline:now+15000};
+assert.equal(writeAsterRecovery(hint,storage,now),true);
+assert.equal(readAsterRecovery('/multiplayer.html',storage,now),null);
+const loaded=readAsterRecovery('/',storage,now+4000);assert.equal(loaded.target,'social');assert.match(asterRecoveryMessage(loaded,now+4000),/剩餘 11 秒/);assert.match(asterRecoveryMessage(loaded,now+16000),/原15秒保留期限已過/);
+assert.equal(readAsterRecovery('/',storage,now+86400001),null);
+const raw=rows.get(ASTER_RECOVERY_KEY);rows.set(ASTER_RECOVERY_KEY,JSON.stringify({...JSON.parse(raw),seatDeadline:now+16000}));assert.equal(readAsterRecovery('/',storage,now),null);assert.ok(rows.has(ASTER_RECOVERY_KEY),'invalid hint bytes are retained');
+assert.equal(writeAsterRecovery(hint,{getItem(){throw Error();},setItem(){throw Error();}},now),false);
+rows.set('private-seat','untouched');clearAsterRecovery(storage);assert.equal(rows.get('private-seat'),'untouched');assert.equal(rows.has(ASTER_RECOVERY_KEY),false);
+console.log('PASS Aster recovery: navigation roundtrip, original 15-second deadline, expiry, corrupt/denied storage, private-proof isolation');

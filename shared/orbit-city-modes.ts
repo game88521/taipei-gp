@@ -15,9 +15,9 @@ export interface DispatchState{v:typeof DISPATCH_VERSION;depot:OrbitPoint;statio
 export const ORIENTEER_RULES='自由選站積分定向賽：五分鐘內自行安排站點順序；每站同層十公尺內、低於7.2km/h連續停妥1.2秒，每站每人只計一次。回起終點同樣停妥後鎖定路線並結算；未在期限內返回者為0分。至少取一站才能回場，回場後不能繼續取分；同分並列。線上2～4人使用伺服器物理與計分，友車穿透。';
 export const DISPATCH_RULES='四人2對2搶單配送：席位1／3紅隊、2／4藍隊，五分鐘共用六張貨單。在倉庫同層十公尺內、低於7.2km/h按搶單；每車一件，第一個通過伺服器檢查者取得。近程100分／180秒；遠程200分／240秒。目的地同層低速停妥1.2秒自動交貨，期限已到不計分。斷線貨單失效；15秒保席，永久離席取消勝負。收入只計一次；同收入平手，所有分數與單人錢包隔離。';
 type Car={x:number;y:number;z:number;vx:number;vz:number};
-export interface OrbitActor{slot:number;id:string;car:Car;client:unknown;outcome:string;resumeGrant?:unknown;ctfConfirm?:boolean;points:number}
+export interface OrbitActor{bot?:boolean;slot:number;id:string;car:Car;client:unknown;outcome:string;resumeGrant?:unknown;ctfConfirm?:boolean;points:number}
 export const orbitDocked=(car:Car,p:{x:number;y:number;z:number})=>Math.hypot(car.x-p.x,car.z-p.z)<=10&&Math.abs(car.y-p.y)<1.5&&Math.hypot(car.vx,car.vz)<2;
-const active=(p:OrbitActor)=>!!p.client&&!p.outcome&&!p.resumeGrant&&p.ctfConfirm!==false;
+const active=(p:OrbitActor)=>!!(p.client||p.bot)&&!p.outcome&&!p.resumeGrant&&p.ctfConfirm!==false;
 /** Uses directed, returnable roads. No arbitrary coordinate or straight-line reward. */
 export function createOrbitCourse(roads:WorkshopRoads){
  const seed=COOP_STATIONS[0],from=roads.nearest(seed.x,seed.z,'ground',150);if(!from)throw Error('起點無法連接道路');

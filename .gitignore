@@ -66,3 +66,10 @@ tools/dev-tests/pulse-validation-*/
 tools/dev-tests/pulse-*-failure*.json
 .orbit-local-browser-profile/
 .pulse-local-browser-profile/
+
+# Aster 本機回歸證據；產品來源與根目錄驗證摘要仍可提交。
+tools/dev-tests/aster-*.json
+tools/dev-tests/aster-*-evidence-*/
+tools/dev-tests/aster-ai-diagnosis-*/
+tools/dev-tests/aster-validation-*/
+.aster-local-browser-profile/

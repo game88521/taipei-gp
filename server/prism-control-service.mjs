@@ -16,7 +16,7 @@ export function stepControl(r,at,finish,event){
  // The interval ending exactly on a boundary belongs to the old zone.
  const elapsed=Math.max(0,Math.min(CONTROL_DURATION_MS,at-r.startAt)),active=Math.min(2,Math.floor(Math.max(0,elapsed-.001)/CONTROL_ROTATION_MS));
  if(c.active!==active){c.active=active;c.events++;event(at,'control',[],'control-rotate');}
- c.nextAt=Math.min(r.endsAt,r.startAt+(active+1)*CONTROL_ROTATION_MS);const target=c.points[active],present=all.filter(p=>p.client&&!p.resumeGrant&&p.ctfConfirm!==false&&!p.outcome&&Math.hypot(p.car.x-target.x,p.car.z-target.z)<=CONTROL_RADIUS&&Math.abs(p.car.y-target.y)<1.5&&Math.hypot(p.car.vx,p.car.vz)<8),teams=new Set(present.map(p=>controlTeam(p.slot)));
+ c.nextAt=Math.min(r.endsAt,r.startAt+(active+1)*CONTROL_ROTATION_MS);const target=c.points[active],present=all.filter(p=>(p.client||p.bot)&&!p.resumeGrant&&p.ctfConfirm!==false&&!p.outcome&&Math.hypot(p.car.x-target.x,p.car.z-target.z)<=CONTROL_RADIUS&&Math.abs(p.car.y-target.y)<1.5&&Math.hypot(p.car.vx,p.car.vz)<8),teams=new Set(present.map(p=>controlTeam(p.slot)));
  const owner=teams.size>1?'contested':teams.values().next().value??'empty';if(owner!==c.owner){c.owner=owner;c.events++;event(at,'control',present.map(p=>p.id),'control-'+owner);}
  if(owner==='red'||owner==='blue')c.scores[owner]+=Math.max(0,Math.min(1000/60,elapsed));
  for(const p of all)p.points=c.scores[controlTeam(p.slot)]/1000;

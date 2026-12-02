@@ -1,3 +1,31 @@
+<!-- aster-release-20261202 -->
+# 2026-12-02 Aster 十二項優化與新玩法發布
+
+作者：Rex <game88521@gmail.com>。使用者已明確授權「幫我上新版」。本次發布包含已套回並驗證的 103 個檔案，發布目標為 main 與 multiplayer-test；沿用 https://taipei-gp.vercel.app/、/multiplayer.html 及 wss://taipei-gp.onrender.com/ws。
+
+功能封版 5f6bf383b38b，84 套完整本機驗證 PASS，732 份產品／合約與 461 份測試來源逐檔核對。發布另在獨立副本使用正式 WSS 本機建置並重新驗固定三基準 54.425／162.0／175.7、aiHits 0／8／5；四核心 raw bytes 保持，原功能收據不改寫。
+
+實際 commit、push、Vercel 正式部署及 Render 狀態以 DCISI/taipei-aster-release-*.json 與 TAIPEI_ASTER_RELEASE.md 為準；此前綴不代替成功收據。Render 專案設定 autoDeploy:false，需要核對同提交 Live；新版 health 提供完整 Git SHA 與 Aster 能力，不能以舊旗標推論新版後端已更新。保留 ALLOWED_ORIGINS、兩個既有簽章金鑰及既有 Redis REST 設定，不讀印秘密或新增付費服務。
+
+站間續局可使用 Redis REST ledger；公開 health 明示實際 persistent／volatile 狀態，正式配置及真 Redis Lua 另列驗證界線。已 claim 至房間掛載之間若程序死亡仍可能消耗該票；沒有保存活車況或跨重載自動復活比賽。iPhone 17／Safari／VoiceOver、外網真人、長場容量與耗電溫度尚未驗證。僅公開部署中繼資料、靜態檔及 health 驗部署，不在正式站試玩或開房。以下完整保留本輪 local HANDOFF bytes，歷史未提交／未部署文字只適用當時。
+
+---
+
+<!-- aster-local-5f6bf383b38b -->
+# 2026-12-02 最新：Aster 固定十二項完成
+
+作者：Rex <game88521@gmail.com>。2026-12-02。
+
+承接 main `04ddc865d7fcdbc9dc65400d75fe943bc5e49fb6`。本輪固定 1～12 已實作，本機封版 **5f6bf383b38b**，**84 套完整序列驗證 PASS**；三基準 54.425／162.0／175.7 與 aiHits 0／8／5 保持，四核心 raw bytes 不變。完成範圍、51 種入口、限制與驗收請讀 [ASTER_PROGRESS.md](./ASTER_PROGRESS.md)、[ASTER_VALIDATION.md](./ASTER_VALIDATION.md) 及各 ASTER 分項文件。
+
+此為本輪最後一次 HANDOFF 前綴，下方原 bytes 完整保留。本輪沒有 commit、push 或部署；原案實際套用只以 DCISI/taipei-gp-aster-delivery/result.json 的 APPLIED_BUILD_VERIFIED／verified:true 為準。deliver-taipei-aster.mjs 先備份、CAS 逐檔套入、保留其他檔案、離線建置與核對封版；失敗先讀收據與備份，不盲目重跑歷史 apply。原網址與多人公開端點保持。
+
+新增混合隊戰、三場路線天候派對、一車雙控與獨立 AI 目標車合作護送需要前後端同版。持久站間續局沿用既有 Redis REST 及兩個固定簽章金鑰；未配置明示 volatile。首次 claim 後只能原程序重試，程序若在 claim 至房間掛載間死亡仍可能消耗該票，需更新站間摘要；沒有保存活車況或跨重載自動復活比賽。
+
+沒有正式站試玩。iPhone 17／Safari／VoiceOver、實體飛航／PWA、真 Redis Lua／正式配置、外網真人、免費主機容量與長玩溫度耗電尚未驗證，最後依 ASTER_PHONE_TEST_PLAN.md 補驗。護送本輪為合作版；匿名 JSON 可下載但未接入原通用回放播放器。原始 FAIL、修前對照與不可變證據均保留在 DCISI/taipei-gp-aster-work/tools/dev-tests，完整收據 `tools/dev-tests/aster-validation-1796197536596-e6ea76a6`。下方歷史發布狀態只適用當時。
+
+---
+
 <!-- pulse-release-20261130 -->
 # 2026-11-30 Prism／Orbit／Pulse 最新版發布
 

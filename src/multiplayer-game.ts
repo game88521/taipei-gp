@@ -1,4 +1,5 @@
 import './multiplayer.css';
+import {writeAsterRecovery,readAsterRecovery,mountAsterRecovery} from './aster-recovery';
 import {mountExpeditionPerformance} from './expedition-performance-ui';
 import {mountExpeditionHud} from './expedition-hud-ui';
 import {ExpeditionResolution} from './expedition-performance';
@@ -563,7 +564,7 @@ addEventListener('pagehide', () => { prismUiDispatch.suspend();diagnostics.cance
 addEventListener('pageshow', event => {
   prismUiDispatch.resume();
   focused = document.hasFocus();
-  if (event.persisted && client && (client.room || client.hasSavedSession)) {
+  if (event.persisted && client && !scene?.contextLost && (client.room || client.hasSavedSession)) {
     busy = false;
     void action(() => client!.restore());
   }
@@ -577,7 +578,11 @@ try {
   scene = new MultiplayerScene($('mp-scene'));
   scene.network.setMode(networkFeel(feelSelect.value));
   applyQuality();
-  scene.onContextLost = () => { expeditionPerformance.stop();graphicsReady = false; mapLoadToken++; client?.sendInput(0, true); client?.disconnect(); sound.engine(0, 0, false); $('mp-graphics-error').hidden = false; };
+  scene.onContextLost = () => {
+    expeditionPerformance.stop();graphicsReady=false;mapLoadToken++;entryWait.cancel();input.release();client?.sendInput(0,true);
+    writeAsterRecovery({path:location.pathname,target:'multiplayer',message:'賽道本場即時車況未保存；原席憑證仍由本分頁保留。請按「恢復房間」確認原房是否仍存在。系列賽或站間續局只可使用已保存的摘要與原席證明，不會自動復活未完成的比賽。'});
+    client?.disconnect();sound.engine(0,0,false);const panel=$('mp-graphics-error');panel.querySelector('h2')!.textContent='畫面中斷了';panel.querySelector('p')!.textContent='請重新載入重建畫面，然後手動確認原房或已保存的站間續局；未完成的即時比賽不保證可恢復。';panel.hidden=false;$('mp-reload').focus();
+  };
   let previousAt = performance.now();
   scene.renderer.setAnimationLoop(() => {
     const at = performance.now(),rawDelta=(at-previousAt)/1000,dt=Math.min(.1,rawDelta);previousAt=at;
@@ -625,4 +630,5 @@ try {
 
 // 本機隔離瀏覽器測試可讀真實client／物理狀態，沒有新增伺服器作弊操作。
 const replayPanel=mountMultiplayerReplay(()=>client);
+mountAsterRecovery(readAsterRecovery(location.pathname),()=>{notice='請按「恢復房間」確認原房，或從系列賽／站間續局面板選擇已保存摘要。';renderUi();$('mp-restore').focus();});
 (window as unknown as { __mp: unknown }).__mp = { client, get scene() { return scene; }, get ready() { return graphicsReady; }, input, replay:replayPanel,expeditionHud,expeditionPerformance,expeditionResolution,prismUi:{get work(){return{...prismUiWork};},get dispatch(){return{...prismUiDispatch.stats};},get storage(){return{...client?.prismPerformance,...evolutionPanel.prismPerformance};}} };

@@ -8,6 +8,7 @@ import { DEFAULT_ROOM_RULES, parseRoomRules, defaultRoomRules } from '../shared/
 import { defaultEvolution } from '../shared/multiplayer-evolution.ts';
 import { MULTIPLAYER_TRACKS } from '../shared/multiplayer-tracks.ts';
 import { SeriesCheckpointSigner, seatHash, MAX_CHECKPOINT_BYTES } from './series-checkpoint.mjs';
+import {checkpointFlow,dispatchCheckpointMessage,checkpointRoomCount,reserveCheckpointRoom} from './aster-checkpoint-ledger.mjs';
 import { horizonReceive, defaultHorizon, horizonRequired, detachViewer, prepareGrid, gridCar, safeGrid, resetHorizonPlayer, updateBlock, contactProtection, eliminationStep } from './horizon-service.mjs';
 import { horizonCollisionEligible } from '../shared/multiplayer-horizon.ts';
 import { observeReplay, receiveReplay } from './nexus-replay-service.mjs';
@@ -94,7 +95,7 @@ export class RoomService {
     this.idleRoomMs = options.idleRoomMs ?? 30 * 60_000;
     this.raceLimitMs = options.raceLimitMs ?? 10 * 60_000;
     this.finishGraceMs = options.finishGraceMs ?? 60_000;
-    this.checkpoints = new SeriesCheckpointSigner(options.seriesResumeSecret);
+    this.checkpoints = new SeriesCheckpointSigner(options.seriesResumeSecret,{ledger:options.checkpointLedger});this.seriesRestores=new Map();
     this.meridianCheckpoints = options.checkpoints ?? new MeridianCheckpoints({key:options.meridianCheckpointKey,now:this.now});
     this.closed = false;
   }
@@ -112,7 +113,7 @@ export class RoomService {
       try { message = JSON.parse(data.toString()); }
       catch { this.fail(client, 'BAD_MESSAGE'); if (Buffer.byteLength(data) > 4096) ws.close(1009, 'Message too large'); else if (++client.badMessages >= 3) ws.close(1008, 'Invalid JSON'); return; }
       if (!['resume-series','checkpoint-restore'].includes(message?.type) && Buffer.byteLength(data) > 4096) { this.fail(client, 'BAD_MESSAGE'); ws.close(1009, 'Message too large'); return; }
-      this.receive(client, message);
+      dispatchCheckpointMessage(client,()=>this.receive(client,message),()=>this.fail(client,'INVALID_CHECKPOINT',message));
     });
     ws.on('pong', () => { client.alive = true; });
     ws.on('close', () => this.disconnect(client));
@@ -172,9 +173,9 @@ export class RoomService {
       this.send(client, { type: 'pong', sentAt: message.sentAt, serverTime: now, capabilities: { horizon: true } }); return;
     }
     if(harborNetworkReceive(this,client,message,now))return;
-    if(checkpointAck(this,client,message))return;
-    if(meridianCupReceive(this,client,message,now))return;
-    if(meridianChampionshipCheckpoints(this,client,message,now))return;
+    let checkpointWork=checkpointAck(this,client,message);if(checkpointWork)return checkpointWork;
+    checkpointWork=meridianCupReceive(this,client,message,now);if(checkpointWork)return checkpointWork;
+    checkpointWork=meridianChampionshipCheckpoints(this,client,message,now);if(checkpointWork)return checkpointWork;
     if (meridianReceive(this, client, message, now)) return;
     if (cupReceive(this, client, message, now)) return;
     if (receiveReplay(this, client, message, now)) return;
@@ -196,7 +197,7 @@ export class RoomService {
       if (!name) return this.fail(client, 'INVALID_NAME', message);
       if (message.type === 'create') {
         if (![1, 3, 5].includes(message.laps)) return this.fail(client, 'BAD_MESSAGE', message);
-        if (this.rooms.size >= this.maxRooms) return this.fail(client, 'SERVER_FULL', message);
+        if (checkpointRoomCount(this) >= this.maxRooms) return this.fail(client, 'SERVER_FULL', message);
         const trackId = message.trackId ?? DEFAULT_MULTIPLAYER_TRACK_ID;
         if (typeof trackId !== 'string' || !getMultiplayerTrack(trackId)) return this.fail(client, 'INVALID_TRACK', message);
         let selected; try { selected = this.trackFor(trackId); } catch { return this.fail(client, 'TRACK_UNAVAILABLE', message); }
@@ -462,6 +463,9 @@ export class RoomService {
   }
 
   checkpointSeries(client, message, now) {
+    return checkpointFlow(this.checkpointSeriesFlow(client,message,now));
+  }
+  *checkpointSeriesFlow(client, message, now) {
     const room = client.room, series = room.series;
     if (room.hostId !== client.player.id) return this.fail(client, 'HOST_ONLY', message);
     if (room.phase !== 'results') return this.fail(client, 'INVALID_PHASE', message);
@@ -471,26 +475,52 @@ export class RoomService {
     const seats = series.entrants.map(e => room.players.get(e.playerId)).filter(p => p && p.token && !p.expired);
     if (seats.length < 2 || room.evolution.mode === 'teams' && seats.length !== 4) return this.fail(client, 'INVALID_CHECKPOINT', message);
     try {
-      const checkpoint = this.checkpoints.sign({ series, evolution: room.evolution, roomRules: room.roomRules, trackId: room.trackId,
+      const checkpoint = yield this.checkpoints.sign({ series, previous:room.seriesCheckpointLineage,evolution: room.evolution, roomRules: room.roomRules, trackId: room.trackId,
         horizon: room.horizon,
         matchId: room.matchId, laps: room.laps, originalHostId: series.originalHostId,
         seats: seats.map(p => ({ playerId: p.id, slot: p.slot, horizon: !!p.supportsHorizon, tokenHash: p.seriesSeatId === series.id && p.seriesSeatHash ? p.seriesSeatHash : seatHash(p.token) })) }, now);
-      this.send(client, { type: 'series-checkpoint', ...checkpoint });
+      room.seriesCheckpointLineage={lineage:checkpoint.lineage,generation:checkpoint.generation};
+      if(this.closed||client.room!==room||room.series!==series||room.phase!=='results')return this.fail(client,'INVALID_CHECKPOINT',message);
+      this.send(client, { type: 'series-checkpoint', token:checkpoint.token,expiresAt:checkpoint.expiresAt,persistent:checkpoint.persistent });
     } catch { this.fail(client, 'INVALID_CHECKPOINT', message); }
   }
 
   resumeSeries(client, request, now) {
+    return checkpointFlow(this.resumeSeriesFlow(client,request,now));
+  }
+  *resumeSeriesFlow(client, request, now) {
     if (!request.clientCapabilities?.evolution) return this.fail(client, 'EVOLUTION_UNSUPPORTED', request);
-    const data = this.checkpoints.verify(request.token, now);
+    const data = yield this.checkpoints.verify(request.token, now);
     if (!data) return this.fail(client, 'INVALID_CHECKPOINT', request);
     if (data.horizon && horizonRequired(data.horizon) && request.clientCapabilities?.horizon !== true) return this.fail(client, 'HORIZON_UNSUPPORTED', request);
-    if (this.rooms.size >= this.maxRooms) return this.fail(client, 'SERVER_FULL', request);
+    if (!defaultRoomRules(data.roomRules) && request.clientCapabilities?.roomRules !== true) return this.fail(client, 'RULES_UNSUPPORTED', request);
+    const restoreKey=seatHash(request.token);
     const nextIndex = data.series.roundIndex + 1, trackId = data.series.trackIds[nextIndex]; let selected;
     try { selected = this.trackFor(trackId); } catch { return this.fail(client, 'TRACK_UNAVAILABLE', request); }
+    let lease;
+    try{
+    const validate=existing=>{
+      if(this.closed||!this.clients.has(client)||client.room)throw Error('恢復期間連線已變更');
+      if(!existing)return;const host=existing.players.get(existing.hostId),at=this.now();
+      if(!this.rooms.has(existing.code)||existing.phase!=='lobby'||existing.matchId!==null||existing.series?.id!==data.series.id||existing.series.roundIndex!==nextIndex||existing.hostId!==data.originalHostId||!host||host.connected||host.expired||host.disconnectedAt===null||at-host.disconnectedAt>=this.disconnectMs)throw Error('站間原房已繼續或原席已失效');
+    };
+    lease=reserveCheckpointRoom(this,'series:'+restoreKey,this.seriesRestores.get(restoreKey),validate);
+    yield this.checkpoints.claim(data);
+    const existing=this.seriesRestores.get(restoreKey);
+    lease.check(existing);
+    if(existing){
+      const host=existing.players.get(existing.hostId);
+      // This bearer ticket is an idempotent station restore, never a way to
+      // bypass a live-race seat deadline or jump back after the next round.
+      return this.resume(client,{...request,type:'resume',code:existing.code,playerId:host.id,token:host.token},this.now());
+    }
+    // An HTTP-backed claim yields. Another restore may fill the final room
+    // while it is pending, so capacity must be checked again before creation.
+    if(this.rooms.size>=this.maxRooms)return this.fail(client,'SERVER_FULL',request);
     let code; do { code = Array.from({ length: 6 }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join(''); } while (this.rooms.has(code));
     const series = structuredClone(data.series); series.roundIndex = nextIndex; series.revision++;
     const room = { code, hostId: data.originalHostId, phase: 'lobby', matchId: null, startAt: null, laps: data.laps,
-      lobbyRevision: 1, removedPlayerIds: new Set(), series, roomRules: { ...data.roomRules }, evolution: structuredClone(data.evolution), requiresEvolution: true,
+      lobbyRevision: 1, removedPlayerIds: new Set(), series,seriesCheckpointLineage:{lineage:data.lineage,generation:data.generation}, roomRules: { ...data.roomRules }, evolution: structuredClone(data.evolution), requiresEvolution: true,
       horizon: data.horizon ?? defaultHorizon(), spectators: new Map(),
       trackId, trackStamp: selected.descriptor.trackStamp, trackRevision: 1, track: selected.track, players: new Map(),
       createdAt: now, updatedAt: now, emptySince: null, simAt: null, lastSnapshotAt: now, firstFinishAt: null };
@@ -508,7 +538,8 @@ export class RoomService {
     }
     prepareGrid(room);
     for (const p of room.players.values()) this.resetPlayer(room, p, now);
-    this.rooms.set(code, room); this.welcome(client, request, now); this.broadcast(room, 'room', now);
+    this.rooms.set(code, room);this.seriesRestores.set(restoreKey,room);lease.mounted(room); this.welcome(client, request, now); this.broadcast(room, 'room', now);
+    }catch(error){return this.fail(client,error?.code==='CHECKPOINT_CAPACITY'?'SERVER_FULL':'INVALID_CHECKPOINT',request);}finally{lease?.release();}
   }
 
   teamStandings(room) {

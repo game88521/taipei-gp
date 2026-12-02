@@ -199,6 +199,11 @@ const beaconAdditionalBaseline=[
     "keywords": "二選一 投票 劇情 結局 分支 NG4 裝卸 停靠 分工"
   }
 ];
+// Independent Aster goldens append after the frozen original 49 rows.
+const asterEntries=[
+ {row:{id:'shared-drive',name:'一車雙控合作競速',group:'coop',players:'2或4人',playerCounts:[2,4],devices:'鍵盤／觸控／手把',duration:'最多6分鐘',target:'btn-aster-games',variant:'dual',cityOnly:true,keywords:'雙控 方向手 油煞手 換手 合作 兩隊'},counts:[2,4],selection:['dual']},
+ {row:{id:'ai-escort',name:'AI目標車合作護送',group:'coop',players:'1～4人＋獨立AI目標車',devices:'鍵盤／觸控／手把',duration:'最多6分鐘',target:'btn-aster-games',variant:'escort',cityOnly:true,keywords:'NPC 護送 開路 安全值 合作'},counts:[1,2,3,4],selection:['escort']}
+];
 const pulseEntry={
  row:{id:'survival-solo',name:'時間補給生存路線',group:'solo',players:'1人',devices:'鍵盤／觸控／手把',duration:'逐段延長，最多12分鐘',target:'btn-expedition-social',variant:'survival-solo',keywords:'單人 真離線 檢查門 加時 補給 生存 固定種子'},
  service:'offline',badge:'可離線',range:[1,1],selection:['survival',undefined,false,false,true]
@@ -310,8 +315,8 @@ await test('原27＋既有17＋四個Orbit入口逐欄保留，追加Pulse單人
  const legacy=[...originalCatalog,...beaconAdditionalBaseline];
  assert.deepEqual(M.ATLAS_MODES.slice(0,44),legacy,'原27＋既有17筆的所有欄位與順序須完全保留');
  assert.deepEqual(M.ATLAS_MODES.slice(0,48),[...legacy,...orbitEntries.map(e=>e.row)],'原27＋既有17＋四個Orbit入口的欄位與順序須完全保留');
- assert.deepEqual(M.ATLAS_MODES,[...legacy,...orbitEntries.map(e=>e.row),pulseEntry.row],'Pulse只能在既有48筆末尾追加明示的單人生存入口');
- assert.equal(M.ATLAS_MODES.length,49);assert.equal(new Set(M.ATLAS_MODES.map(m=>m.id)).size,49);
+ assert.deepEqual(M.ATLAS_MODES.slice(0,49),[...legacy,...orbitEntries.map(e=>e.row),pulseEntry.row],'原49筆逐欄與順序完整保留；Pulse仍為既有48筆之後的單人生存入口');
+ assert.equal(M.ATLAS_MODES.length,51);assert.equal(new Set(M.ATLAS_MODES.map(m=>m.id)).size,51);
  for(const id of ids){const m=M.ATLAS_MODES.find(m=>m.id===id);assert.ok(m);assert.ok(M.findAtlasModes(m.name,'all',prefs).some(row=>row.id===id));assert.ok(m.target.startsWith('btn-'));assert.equal(/create|start|join|apply/.test(m.target),false);}
  const contracts=[];
  for(const expected of [...orbitEntries,pulseEntry]){
@@ -327,7 +332,11 @@ await test('原27＋既有17＋四個Orbit入口逐欄保留，追加Pulse單人
  }
  const practice=M.ATLAS_MODES.find(m=>m.id==='ctf-practice'),practiceTarget={id:practice.target,dataset:{}};
  assert.equal(O.orbitModeInfo(practice).service,'service');assert.deepEqual(M.atlasPlayerRange(practice),[1,2]);L.prepareBeaconModeLaunch(practice,practiceTarget);assert.deepEqual(L.takeBeaconModeSelection(practiceTarget),['ctf',undefined,false,true]);
- return{original:27,priorAdded:17,orbitAdded:4,pulseAdded:1,total:49,allLegacyFieldsUnchanged:true,contracts,existingPracticeStillRequiresService:true};});
+ return{original:27,priorAdded:17,orbitAdded:4,pulseAdded:1,legacyPreserved:49,asterAdded:2,total:51,allLegacyFieldsUnchanged:true,contracts,existingPracticeStillRequiresService:true};});
+await test('原49之後只追加兩個Aster獨立golden，雙控僅2或4人、護送1至4人且只預選',()=>{
+ assert.equal(asterEntries.length,2);assert.deepEqual(M.ATLAS_MODES.slice(49),asterEntries.map(e=>e.row),'新增兩筆的完整欄位、ID與追加順序須符合獨立golden');
+ const contracts=[];for(const expected of asterEntries){const mode=M.ATLAS_MODES.find(m=>m.id===expected.row.id);assert.deepEqual(mode,expected.row);for(let players=1;players<=4;players++)assert.equal(M.findAtlasModes('','all',prefs,{players,minutes:null}).some(m=>m.id===mode.id),expected.counts.includes(players));const target={id:mode.target,dataset:{},clicks:0,click(){this.clicks++;throw Error('新玩法預選不得自行建房或開始');}};L.prepareBeaconModeLaunch(mode,target);assert.equal(target.clicks,0);assert.deepEqual(L.takeBeaconModeSelection(target),expected.selection);assert.deepEqual(target.dataset,{});assert.equal(L.takeBeaconModeSelection(target),null);contracts.push({id:mode.id,target:mode.target,variant:mode.variant,players:mode.players,counts:expected.counts,autoClicks:target.clicks});}return{legacyPreserved:49,total:51,contracts};
+});
 await test('真人人數條件：四人接力、雙人領航、三四人輪賽不混用',()=>{const find=(n)=>M.findAtlasModes('','all',prefs,{players:n,minutes:null}).map(m=>m.id);assert.ok(find(4).includes('endurance'));assert.equal(find(3).includes('endurance'),false);assert.ok(find(2).includes('navigator'));assert.equal(find(4).includes('navigator'),false);assert.ok(find(3).includes('tandem-rotation'));assert.equal(find(2).includes('tandem-rotation'),false);assert.equal(find(1).includes('story-coop'),false);for(const mode of M.ATLAS_MODES){const[min,max]=M.atlasPlayerRange(mode);assert.ok(min>=1&&max<=(mode.id==='weekly-cup'?16:4)&&min<=max);if(mode.id==='weekly-cup')assert.deepEqual([min,max],[1,16]);if(mode.id==='ctf')assert.deepEqual([min,max],[4,4]);if(mode.id==='branch-story')assert.deepEqual([min,max],[1,1]);}return{four:find(4),two:find(2)};});
 await test('時間只排序規劃：未知時長不算符合，三／四人輪賽分開估計',()=>{const modes=M.findAtlasModes('','online',prefs,{players:4,minutes:15}),at=id=>modes.findIndex(m=>m.id===id);assert.ok(at('crown')<at('championship'));assert.ok(at('championship')<at('tandem-rotation'));assert.equal(M.atlasPlanningMinutes(M.ATLAS_MODES.find(m=>m.id==='tandem-rotation'),3),10);assert.equal(M.atlasPlanningMinutes(M.ATLAS_MODES.find(m=>m.id==='tandem-rotation'),4),20);assert.match(M.atlasBudgetLabel(M.ATLAS_MODES.find(m=>m.id==='championship'),{players:4,minutes:15}),/核對/);assert.ok(M.findAtlasModes('','recent',prefs,{players:null,minutes:5}).map(m=>m.id).join(',')==='split,gp');return{order:modes.map(m=>m.id)};});
 await test('舊收藏與最近可讀、新id可保存、拒絕重複／未知且不改輸入',()=>{assert.deepEqual(M.parseModePreferences(prefs),prefs);const modern={v:1,favorites:ids,recent:ids.slice(0,8)},out=M.parseModePreferences(modern);assert.deepEqual(out,modern);out.favorites.pop();assert.equal(modern.favorites.length,17);const orbitModern={v:1,favorites:orbitEntries.map(e=>e.row.id),recent:orbitEntries.map(e=>e.row.id)};assert.deepEqual(M.parseModePreferences(orbitModern),orbitModern);const pulseModern={v:1,favorites:['survival-solo'],recent:['survival-solo']};assert.deepEqual(M.parseModePreferences(pulseModern),pulseModern);for(const value of[null,{v:2,favorites:[],recent:[]},{v:1,favorites:['gp','gp'],recent:[]},{v:1,favorites:['ghost-mode'],recent:[]}])assert.equal(M.parseModePreferences(value),null);assert.deepEqual(M.findAtlasModes('','favorites',prefs).map(m=>m.id),['gp']);});

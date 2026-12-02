@@ -130,8 +130,12 @@ export function initializeSaveWriter(): Promise<SaveWriterState> {
       if (typeof window !== 'undefined') window.addEventListener('pagehide', () => {
         try { if (writer.phase === 'ready') beforeWriterRelease?.(); }
         finally {
-          blockWriter('released', '本頁已離開並停止存檔寫入，請重新載入後繼續遊戲。');
-          releaseLock();
+          try { if (writer.phase === 'ready') flushPendingSave(); }
+          finally {
+            cancelScheduledSave();
+            blockWriter('released', '本頁已離開並停止存檔寫入，請重新載入後繼續遊戲。');
+            releaseLock();
+          }
         }
       }, { once: true });
       resolve(getSaveWriterState());
@@ -282,22 +286,65 @@ let warnedFull = false;
 /** 存檔寫不進去時（容量滿、被瀏覽器擋）通知 main 一次（以前完全靜默，玩家不知道紀錄沒存到） */
 export let onSaveFail: (() => void) | null = null;
 export function setOnSaveFail(f: () => void) { onSaveFail = f; }
+type SaveStage = 'guard' | 'prepare' | 'stringify' | 'validate' | 'write' | 'snapshot' | 'total';
+interface SaveStageStats { count: number; totalMs: number; maxMs: number }
+export interface SavePerformanceStats {
+  requests: number; coalesced: number; attempts: number; writes: number; unchanged: number; failures: number; rawChars: number; pending: boolean;
+  stages: Record<SaveStage, SaveStageStats>;
+}
+const saveStages: SaveStage[] = ['guard', 'prepare', 'stringify', 'validate', 'write', 'snapshot', 'total'];
+const saveStats = { requests: 0, coalesced: 0, attempts: 0, writes: 0, unchanged: 0, failures: 0, rawChars: 0,
+  stages: Object.fromEntries(saveStages.map((stage) => [stage, { count: 0, totalMs: 0, maxMs: 0 }])) as Record<SaveStage, SaveStageStats> };
+const saveClock = () => globalThis.performance?.now() ?? Date.now();
+function saveStage<T>(stage: SaveStage, work: () => T): T {
+  const start = saveClock();
+  try { return work(); }
+  finally { const ms = Math.max(0, saveClock() - start), row = saveStats.stages[stage]; row.count++; row.totalMs += ms; row.maxMs = Math.max(row.maxMs, ms); }
+}
+let pendingSave = false, scheduledSave: (() => void) | null = null;
+function cancelScheduledSave() { scheduledSave?.(); scheduledSave = null; }
+/** 只回傳有界累計數據，不包含玩家內容。CPU 是本頁同步工作量，不能換算手機掉幀。 */
+export function getSavePerformanceStats(): SavePerformanceStats { return { ...saveStats, pending: pendingSave, stages: Object.fromEntries(saveStages.map((stage) => [stage, { ...saveStats.stages[stage] }])) as Record<SaveStage, SaveStageStats> }; }
+/** 合併週期 autosave；讀取的是執行當下的最新 save，最多延後 1500ms，離頁仍同步 flush。明確結算沿用 writeSave。 */
+export function requestSave(): boolean {
+  saveStats.requests++;
+  if (recovery.blocked || reloadRequired || !checkWriterCurrent().ok) return false;
+  if (pendingSave) { saveStats.coalesced++; return true; }
+  pendingSave = true;
+  const run = () => { scheduledSave = null; if (pendingSave) writeSave(); };
+  if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+    const id = window.requestIdleCallback(run, { timeout: 1500 });
+    scheduledSave = () => window.cancelIdleCallback(id);
+  } else {
+    const id = setTimeout(run, 100); scheduledSave = () => clearTimeout(id);
+  }
+  return true;
+}
+/** 切模式／離頁可呼叫；沒有排程時不再重做序列化。 */
+export function flushPendingSave(): boolean { return pendingSave ? writeSave() : true; }
+/** 既有 callers 的同步寫入與 boolean 成功語意保持。即使內容未變，仍先比對原文防止外頁儲存漂移。 */
 export function writeSave() {
-  if (recovery.blocked || reloadRequired) return false;
-  if (!checkWriterCurrent().ok) {
-    if (writer.phase === 'ready' && !warnedFull) { warnedFull = true; onSaveFail?.(); }
-    return false;
-  }
-  const out = serializedSave();
-  try {
-    const raw = JSON.stringify(out), parsed = parseSaveFile(raw);
-    if (!parsed.ok || criticalSaveDrops(parsed.dropped).length) throw new Error('存檔含無效進度，尚未寫入');
-    writeWithSnapshotSpace(KEY, raw); expectedRaw = raw; rememberGood(raw); return true;
-  } catch {
-    // 無痕模式（每次都會失敗）就算了；其他情況（容量滿）提醒一次
-    if (writer.phase === 'ready' && !warnedFull) { warnedFull = true; onSaveFail?.(); }
-    return false;
-  }
+  cancelScheduledSave(); pendingSave = false; saveStats.attempts++;
+  return saveStage('total', () => {
+    if (recovery.blocked || reloadRequired) { saveStats.failures++; return false; }
+    if (!saveStage('guard', checkWriterCurrent).ok) {
+      saveStats.failures++;
+      if (writer.phase === 'ready' && !warnedFull) { warnedFull = true; onSaveFail?.(); }
+      return false;
+    }
+    try {
+      const out = saveStage('prepare', serializedSave), raw = saveStage('stringify', () => JSON.stringify(out)); saveStats.rawChars = raw.length;
+      if (expectedObserved && raw === expectedRaw) { saveStats.unchanged++; return true; }
+      const parsed = saveStage('validate', () => parseSaveFile(raw));
+      if (!parsed.ok || criticalSaveDrops(parsed.dropped).length) throw new Error('存檔含無效進度，尚未寫入');
+      saveStage('write', () => writeWithSnapshotSpace(KEY, raw)); expectedRaw = raw; saveStats.writes++;
+      saveStage('snapshot', () => rememberGood(raw)); return true;
+    } catch {
+      saveStats.failures++;
+      if (writer.phase === 'ready' && !warnedFull) { warnedFull = true; onSaveFail?.(); }
+      return false;
+    }
+  });
 }
 /**
  * 賽道指紋：點數、長度、起點、中間一點、終點（四捨五入到公分）。賽道形狀一改這個就變；

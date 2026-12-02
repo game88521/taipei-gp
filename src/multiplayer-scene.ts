@@ -135,7 +135,7 @@ export class MultiplayerScene {
   };
   private handleContextLost = (event: Event) => {
     event.preventDefault(); this.contextLost = true; this.prepared = false;
-    this.generation++; this.controller?.abort(); this.onContextLost?.();
+    this.generation++; this.controller?.abort(); this.renderer.setAnimationLoop(null); this.onContextLost?.();
   };
 
   matchesMap(selection: MultiplayerMapSelection) {

@@ -21,13 +21,14 @@ export function prepareBeaconModeLaunch(mode:AtlasMode,target:HTMLElement) {
     if(mode.variant==='ctf-practice')target.dataset.socialGuide='ctf-practice';
     if(mode.variant==='ctf-offline'||mode.variant==='orienteer-solo'||mode.variant==='survival-solo')target.dataset.socialGuide=mode.variant;
   }
+  if(mode.target==='btn-aster-games')target.dataset.asterMode=mode.variant==='escort'?'escort':'dual';
   if(mode.target==='btn-frontier-rally')target.dataset.navigatorMode=String(mode.variant==='navigator');
   if(mode.target==='btn-nexus-workshop'&&beaconWorkshopSection(mode.variant))target.dataset.workshopSection=mode.variant;
   if(mode.target==='btn-expedition-duty'&&mode.variant)target.dataset.dutyMode=mode.variant;
 }
 type BeaconSocialMode='cruise'|'chase'|'tandem'|'convoy'|'crown'|'ctf'|'control'|'orienteer'|'dispatch'|'survival';
 export type BeaconSocialSelection=[BeaconSocialMode|undefined,boolean|undefined,boolean,boolean?,boolean?];
-export type BeaconOpenSelection=BeaconSocialSelection|[boolean|undefined]|[BeaconWorkshopSection];
+export type BeaconOpenSelection=['dual'|'escort']|BeaconSocialSelection|[boolean|undefined]|[BeaconWorkshopSection];
 /** Preserve the same selection for a cold URL, a circuit redirect and a lazy menu launch. Never starts a room. */
 export function beaconSocialQuery(query:URLSearchParams):BeaconSocialSelection{
  const raw=query.get('socialMode'),guide=query.get('socialGuide'),mode=['cruise','chase','tandem','convoy','crown','ctf','control','orienteer','dispatch','survival'].includes(raw??'')?raw as BeaconSocialMode:'cruise';
@@ -37,6 +38,7 @@ export function beaconSocialQuery(query:URLSearchParams):BeaconSocialSelection{
 }
 /** Read before a lazy placeholder is removed; pass only validated method arguments to the mounted UI. */
 export function takeBeaconModeSelection(target:HTMLElement):BeaconOpenSelection|null {
+  if(target.id==='btn-aster-games'&&target.dataset.asterMode){const mode=target.dataset.asterMode;delete target.dataset.asterMode;return[mode==='escort'?'escort':'dual'];}
   if(target.id==='btn-expedition-social'&&['socialMode','socialRotation','socialGuide'].some(key=>target.dataset[key]!==undefined)){
     const mode=target.dataset.socialMode,rotation=target.dataset.socialRotation,party=target.dataset.socialGuide==='party',practice=target.dataset.socialGuide==='ctf-practice',offline=['ctf-offline','orienteer-solo','survival-solo'].includes(target.dataset.socialGuide??'');delete target.dataset.socialMode;delete target.dataset.socialRotation;delete target.dataset.socialGuide;
     const selected=['cruise','chase','tandem','convoy','crown','ctf','control','orienteer','dispatch','survival'].includes(mode??'')?mode as BeaconSocialMode:undefined,rotate=rotation==='true'?true:rotation==='false'?false:undefined;
@@ -48,7 +50,7 @@ export function takeBeaconModeSelection(target:HTMLElement):BeaconOpenSelection|
 }
 export function focusBeaconSection(element:HTMLElement|null){if(!element)return;element.dispatchEvent(new CustomEvent('lantern-reveal',{bubbles:true}));element.tabIndex=-1;element.scrollIntoView({block:'center',behavior:'instant'});element.focus({preventScroll:true});}
 let launchSequence=0;
-const acknowledged=new Set(['btn-expedition-social','btn-frontier-rally','btn-nexus-workshop']);
+const acknowledged=new Set(['btn-aster-games','btn-expedition-social','btn-frontier-rally','btn-nexus-workshop']);
 export function finishBeaconModeLaunch(target:HTMLElement,id:string|undefined,opened:boolean){if(id)target.dispatchEvent(new CustomEvent('beacon-mode-result',{detail:{id,opened}}));}
 export function cancelBeaconModeLaunch(target:HTMLElement){target.dispatchEvent(new Event('beacon-mode-cancel'));}
 export function launchBeaconMode(mode:AtlasMode,target:HTMLElement):Promise<boolean>{

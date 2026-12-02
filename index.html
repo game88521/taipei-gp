@@ -144,7 +144,7 @@
         <main class="m-main">
           <section class="m-pane on" data-pane="play">
             <header class="m-head">
-              <div><small class="m-eyebrow">真實台北街道 · 信義區到西門町</small><h2>選擇模式</h2></div>
+              <div><small class="m-eyebrow">城市探索 · 24 張競速地圖 · 好友同玩</small><h2>選擇遊玩方向</h2></div>
               <div id="menu-best"></div>
             </header>
             <div id="load"><i id="load-bar"></i></div>
@@ -168,15 +168,15 @@
               </button>
               <a id="btn-multiplayer" class="m-mode gp" href="/multiplayer.html" style="text-decoration:none;color:inherit">
                 <span class="m-ico"><svg viewBox="0 0 24 24"><circle cx="8" cy="8" r="3" /><circle cx="17" cy="9" r="2.5" /><path d="M2 21v-3a6 6 0 0 1 12 0v3M16 15a5 5 0 0 1 6 5" /></svg></span>
-                <span class="m-txt"><b>連線對戰</b><small>2～4 人私人房 · 台北賽道競速</small></span>
+                <span class="m-txt"><b>連線對戰</b><small>1～4 人私人房 · 24 張競速地圖 · 可 AI 補位</small></span>
                 <span class="m-go">›</span>
               </a>
-              <a id="btn-splitscreen" class="m-mode gp" href="/splitscreen.html" style="text-decoration:none;color:inherit"><span class="m-ico">🎮</span><span class="m-txt"><b>同機雙人</b><small>分割畫面競速 · 鍵盤＋手把／雙手把</small></span><span class="m-go">›</span></a>
+              <a id="btn-splitscreen" class="m-mode gp" href="/splitscreen.html" style="text-decoration:none;color:inherit"><span class="m-ico"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="2" y="6" width="20" height="12" rx="4"/><path d="M7 9v6M4 12h6M16 10h.1M19 14h.1"/></svg></span><span class="m-txt"><b>同機雙人</b><small>分割畫面競速 · 鍵盤＋手把／雙手把</small></span><span class="m-go">›</span></a>
               <button id="btn-gp" class="m-mode gp">
                 <span class="m-ico"><svg viewBox="0 0 24 24"><path d="M5 21V4" /><path d="M5 4h14v8H5" /><path d="M5 4h3.5v4H5zM12 4h3.5v4H12zM8.5 8H12v4H8.5zM15.5 8H19v4h-3.5z" fill="currentColor" stroke="none" /></svg></span>
                 <span class="m-txt"><b>大獎賽</b><small>排位賽＋正賽 · 22 台車同場</small></span>
               </button>
-              <button id="btn-horizon-weekend" class="m-mode gp" type="button"><span class="m-ico">🏁</span><span class="m-txt"><b>GP 衝刺週末</b><small>排位 → 衝刺 → 正賽 · 獨立積分與續賽</small></span></button>
+              <button id="btn-horizon-weekend" class="m-mode gp" type="button"><span class="m-ico"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 22V3m0 1h15v10H5m0-10 5 5 5-5 5 5m-15 5 5-5 5 5 5-5"/></svg></span><span class="m-txt"><b>GP 衝刺週末</b><small>排位 → 衝刺 → 正賽 · 獨立積分與續賽</small></span></button>
               <button id="btn-start" class="m-mode tt">
                 <span class="m-ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="13.5" r="7.5" /><path d="M12 9.5v4l2.6 2.4M9.5 2.8h5M18.6 6.4l1.5-1.5" /></svg></span>
                 <span class="m-txt"><b>計時賽</b><small>單圈挑戰最快圈</small></span>
@@ -530,9 +530,9 @@
     </div>
 
     <!-- 畫面中斷（WebGL context lost）：手機切 App、記憶體吃緊時會發生。城市資料已經釋放，原地還原不了，只能重新載入 -->
-    <div id="ctx-lost" class="overlay hidden" role="alertdialog" aria-live="assertive">
+    <div id="ctx-lost" class="overlay hidden" role="alertdialog" aria-modal="true" aria-labelledby="ctx-lost-title" aria-live="assertive">
       <div class="card">
-        <h1>畫面中斷了</h1>
+        <h1 id="ctx-lost-title">畫面中斷了</h1>
         <p class="sub">可能是切走又切回來，或手機記憶體不夠。重新載入就好，最快圈與存檔都還在。</p>
         <button id="ctx-reload" class="primary" type="button">重新載入</button>
       </div>

@@ -1,4 +1,6 @@
+import {mountAsterGames} from './aster-lazy-games';
 import {beaconSocialQuery} from './beacon-mode-launch';
+import {writeAsterRecovery,readAsterRecovery,mountAsterRecovery,asterRecoveryMessage,type AsterRecovery} from './aster-recovery';
 import {PulseReplayRenderGate} from './pulse-replay-render';
 import {PULSE_READABILITY_KEY,parsePulseReadability,type PulseReadability} from './pulse-readability-model';
 import {createPulseReadability,mountPulseReadability} from './pulse-readability';
@@ -19,6 +21,7 @@ import {getVoyagerComfort,mountVoyagerComfort} from './voyager-comfort';
 import {prismReduceMotion} from './prism-comfort';
 import './harbor-accessibility.css';
 import {installHarborMobile} from './harbor-mobile';
+import {installHarborAccessibility} from './harbor-accessibility';
 import {mountVoyagerOfflinePacks} from './voyager-offline-packs';
 import {VoyagerPhoto,mountResultCard} from './voyager-photo';
 import {mountAtlasPlatform} from './atlas-platform';
@@ -123,7 +126,7 @@ import { GpChallengeRun, ChallengeRecords, makeChallengeSnapshot, challengeRecor
 import { mountGpChallenges, mountGhostShare } from './evolution-racing-ui';
 
 
-import { save, writeSave, KEY, bestLapOf, gpBestLapOf, legacyBestLapOf, selectRecordRules, selectedRecordRules, trackStamp, checkTrackStamp, setOnSaveFail, exportSave, parseSaveFile, prepareImportedSave, writeImported, askPersist, initializeSaveWriter, getSaveWriterState, subscribeSaveWriter, setBeforeSaveWriterRelease, type Ghost, type SteerMode, type Save } from './save';
+import { save, writeSave, requestSave, getSavePerformanceStats, KEY, bestLapOf, gpBestLapOf, legacyBestLapOf, selectRecordRules, selectedRecordRules, trackStamp, checkTrackStamp, setOnSaveFail, exportSave, parseSaveFile, prepareImportedSave, writeImported, askPersist, initializeSaveWriter, getSaveWriterState, subscribeSaveWriter, setBeforeSaveWriterRelease, type Ghost, type SteerMode, type Save } from './save';
 
 // ---------------------------------------------------------------- 場景
 await initializeSaveWriter();
@@ -171,10 +174,10 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.domElement.tabIndex = -1;
 renderer.domElement.setAttribute('aria-label', '遊戲駕駛畫面，使用駕駛按鍵或觸控控制');
 $('app').appendChild(renderer.domElement);
-// 畫面中斷（手機切 App、記憶體吃緊）：一定要 preventDefault，瀏覽器才會嘗試還原；但城市資料的 CPU 陣列已經釋放，還原後會全部失敗，
-// 所以不嘗試原地還原，改成顯示覆蓋層讓玩家重新載入（真正的處理在下面 pause 之後綁定，這裡只先攔住事件）
+// 城市 CPU 陣列已釋放，contextrestored 也不能安全重用場景；重載只導回模式面板，續賽由玩家確認。
 let ctxLostNow = false, onCtxLost: (() => void) | null = null;
-renderer.domElement.addEventListener('webglcontextlost', (e) => { e.preventDefault(); ctxLostNow = true; onCtxLost?.(); });
+renderer.domElement.addEventListener('webglcontextlost', (e) => { e.preventDefault(); ctxLostNow = true; if(onCtxLost)onCtxLost();else{writeAsterRecovery({path:location.pathname,target:'menu',message:'畫面初始化中斷；已保存的成績與設定保留，請重新選擇模式。'});$('ctx-lost').classList.remove('hidden');installHarborAccessibility().refresh();$('ctx-reload').focus();} });
+$('ctx-reload').addEventListener('click', () => location.reload());
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.5, 5000);
@@ -733,9 +736,10 @@ let expeditionDuty:ReturnType<typeof mountExpeditionDuty>|undefined;
 let frontierCityReplay:ReturnType<typeof mountFrontierCityReplay>|undefined;
 let frontierRally:ReturnType<typeof mountFrontierRally>|undefined;
 let frontierTandemPractice:ReturnType<typeof mountFrontierTandemPractice>|undefined;
+let asterGames:ReturnType<typeof mountAsterGames>|undefined;
 let expeditionVehicleId:string|null=null;
-const expeditionOwned=()=>!!(expeditionSocial?.active||expeditionSocial?.busy||expeditionDuty?.active||expeditionDuty?.busy||frontierCityReplay?.active||frontierRally?.active||frontierRally?.busy||frontierTandemPractice?.active||frontierTandemPractice?.busy);
-const expeditionBusy=()=>expeditionOwned()||!!(expeditionSocial?.opened||expeditionDuty?.opened||frontierCityReplay?.busy||frontierRally?.opened||frontierTandemPractice?.opened);
+const expeditionOwned=()=>!!(asterGames?.active||asterGames?.busy||expeditionSocial?.active||expeditionSocial?.busy||expeditionDuty?.active||expeditionDuty?.busy||frontierCityReplay?.active||frontierRally?.active||frontierRally?.busy||frontierTandemPractice?.active||frontierTandemPractice?.busy);
+const expeditionBusy=()=>expeditionOwned()||!!(asterGames?.opened||expeditionSocial?.opened||expeditionDuty?.opened||frontierCityReplay?.busy||frontierRally?.opened||frontierTandemPractice?.opened);
 input.isDriving = () => ['race', 'free', 'countdown'].includes(state) && !mapOpen && menu.classList.contains('hidden') && expeditionHud.editor.hidden && !auroraTouch.opened && !document.querySelector('.overlay:not(.hidden)');
 let countdown = 0, lightsOutAt = 0, litShown = 0;
 let lap = 1, lapTime = 0, lastLap: number | null = null;
@@ -1121,7 +1125,7 @@ function setNav(x: number, z: number, nm?: string) {
   toast(`🧭 導航到 ${nm}`, '');
 }
 function updateNav(dt: number) {
-  if(expeditionOwned()){const route=expeditionSocial?.navInfo()??expeditionDuty?.navInfo()??frontierRally?.navInfo();navArrows.update(route?.path??null,fcar.x,fcar.z,performance.now()/1000,route?.ys);cityGuidance.clear();$('nav-hud').style.display='none';return;}
+  if(expeditionOwned()){const route=asterGames?.navInfo()??expeditionSocial?.navInfo()??expeditionDuty?.navInfo()??frontierRally?.navInfo();navArrows.update(route?.path??null,fcar.x,fcar.z,performance.now()/1000,route?.ys);cityGuidance.clear();$('nav-hud').style.display='none';return;}
   $('taxi-guidance').style.display = 'none';
   if (summitCityRace?.active) { const route = summitCityRace.navInfo(); navArrows.update(route?.path ?? null, fcar.x, fcar.z, performance.now() / 1000, route?.ys); cityGuidance.clear(); $('nav-hud').style.display = 'none'; return; }
   if (typeof summitDuty !== 'undefined' && summitDuty?.active) { const route = summitDuty.navInfo(); navArrows.update(route?.path ?? null, fcar.x, fcar.z, performance.now() / 1000, route?.ys); cityGuidance.clear(); $('nav-hud').style.display = 'none'; return; }
@@ -1283,7 +1287,7 @@ function tickStats(dt: number) {
     if (checkAchievements()) statSave = 99;
     updatePinnedTargets();
   }
-  if (statSave > 5) { statSave = 0; save.damage = damage.snapshot(); saveSeasonCheckpoint(false); writeSave(); }
+  if (statSave > 5) { statSave = 0; save.damage = damage.snapshot(); saveSeasonCheckpoint(false); requestSave(); }
 }
 /** 有新達成的成就就解鎖、提示；回傳有沒有解鎖 */
 function checkAchievements(): boolean {
@@ -2207,8 +2211,8 @@ function restoreExpedition(){
  if(old){fcar.spec=old.spec;fcar.geometry=old.geometry;fcar.place(old.pose.x,old.pose.z,old.pose.h,old.pose.y);timeKind=old.weather;timeSel.value=timeKind;weather.pick(timeKind,true);applyWeather();camView=old.camera;}
  nav=old.navigation;navArrows.update(null,0,0,0);camSnap=true;sound.engine(0,0,false);clock.getDelta();
 }
-const canEnterExpedition=(owner?:'rally'|'practice')=>!CIRCUIT&&(owner==='rally'||!(frontierRally?.active||frontierRally?.busy||frontierRally?.opened))&&(owner==='practice'||!(frontierTandemPractice?.active||frontierTandemPractice?.busy||frontierTandemPractice?.opened))&&!frontierCityReplay?.active&&!frontierCityReplay?.busy&&!nexusCoop?.active&&!nexusCoop?.busy&&!nexusCoop?.opened&&!summitCityRace?.active&&!summitCityRace?.busy&&!summitCityRace?.opened&&!summitDuty?.active&&!summitDuty?.busy&&!summitDuty?.opened&&!nexusWorkshop?.ownsDriving&&!nexusWorkshop?.busy&&!horizonCity?.opened&&!taxiOn()&&!streetRacing()&&!police?.active&&!evolutionCity?.active&&!driftChallenge.active&&!horizonSession&&!streetResultOpen()&&state!=='race'&&state!=='countdown'&&state!=='settling';
-async function enterExpedition(p:ExpeditionPose,current:()=>boolean,owner?:'rally'|'practice'){
+const canEnterExpedition=(owner?:'rally'|'practice'|'aster')=>!CIRCUIT&&(owner==='aster'||!(asterGames?.active||asterGames?.busy||asterGames?.opened))&&(owner==='rally'||!(frontierRally?.active||frontierRally?.busy||frontierRally?.opened))&&(owner==='practice'||!(frontierTandemPractice?.active||frontierTandemPractice?.busy||frontierTandemPractice?.opened))&&!frontierCityReplay?.active&&!frontierCityReplay?.busy&&!nexusCoop?.active&&!nexusCoop?.busy&&!nexusCoop?.opened&&!summitCityRace?.active&&!summitCityRace?.busy&&!summitCityRace?.opened&&!summitDuty?.active&&!summitDuty?.busy&&!summitDuty?.opened&&!nexusWorkshop?.ownsDriving&&!nexusWorkshop?.busy&&!horizonCity?.opened&&!taxiOn()&&!streetRacing()&&!police?.active&&!evolutionCity?.active&&!driftChallenge.active&&!horizonSession&&!streetResultOpen()&&state!=='race'&&state!=='countdown'&&state!=='settling';
+async function enterExpedition(p:ExpeditionPose,current:()=>boolean,owner?:'rally'|'practice'|'aster'){
  const origin=state;await userStart();if(!current()||state!==origin)return false;
  if(!await ensureStreetSystems()||!current()||state!==origin||!canEnterExpedition(owner))return false;
  saveSeasonCheckpoint();expeditionReturn={pose:{x:fcar.x,z:fcar.z,y:fcar.y,h:fcar.h},spec:fcar.spec,geometry:fcar.geometry,weather:timeKind,camera:camView,navigation:nav?structuredClone(nav):null};
@@ -2219,7 +2223,7 @@ async function enterExpedition(p:ExpeditionPose,current:()=>boolean,owner?:'rall
 }
 const expeditionInput=()=>{const c=input.read();return{steer:c.steer,throttle:c.throttle,brake:c.brake,handbrake:!!c.handbrake,active:true};};
 const expeditionOpen=()=>{input.release();if(state==='free'||state==='race'||state==='countdown')pause();menu.classList.add('hidden');};
-const expeditionClose=()=>{input.release();if(expeditionOwned()){mode='free';state='free';hideMenu();clock.getDelta();queueMicrotask(()=>{if(!expeditionOwned()||state!=='free')return;renderer.domElement.tabIndex=0;renderer.domElement.setAttribute('aria-label','城市駕駛畫面');renderer.domElement.focus({preventScroll:true});});}else{if(state!=='paused')state='menu';showMenu(state==='paused');}};
+const expeditionClose=()=>{input.release();if(expeditionOwned()){mode='free';state='free';hideMenu();clock.getDelta();queueMicrotask(()=>{if(!expeditionOwned()||state!=='free')return;installHarborAccessibility().refresh();renderer.domElement.tabIndex=0;renderer.domElement.setAttribute('aria-label','城市駕駛畫面');renderer.domElement.focus({preventScroll:true});});}else{if(state!=='paused')state='menu';showMenu(state==='paused');}};
 const expeditionDriving=()=>state==='free'&&mode==='free'&&!mapOpen&&!document.hidden&&expeditionHud.editor.hidden&&menu.classList.contains('hidden')&&!document.querySelector('.overlay:not(.hidden)');
 expeditionSocial=mountExpeditionSocial({scene,camera:()=>camera,host:$('btn-city-challenges').parentElement!,isCity:!CIRCUIT,car:fcar,collider:()=>collider,input:expeditionInput,
  roads:()=>orbitLocalRoads,
@@ -2250,6 +2254,20 @@ frontierTandemPractice=mountFrontierTandemPractice({scene,host:$('btn-city-chall
  configure:()=>{timeKind='day';weather.pick(timeKind,true);applyWeather();},
  drive:dt=>{const c=input.read();fcar.drift=!!c.handbrake&&Math.abs(fcar.v)>8;const hit=fcar.update(dt,c.steer,c.throttle,c.brake,collider);sound.setEngine('muscle');sound.engine(.15+Math.min(.6,Math.abs(fcar.v)/35),c.throttle?1:.2,true);return hit;},
 });
+asterGames=mountAsterGames({scene,camera:()=>camera,host:$('btn-city-challenges').parentElement!,isCity:!CIRCUIT,car:fcar,collider:()=>collider,input:expeditionInput,
+ roads:()=>orbitLocalRoads,prepare:async()=>{await userStart();return !!await ensureStreetSystems();},
+ canEnter:()=>canEnterExpedition('aster')&&noOtherCityRoom(),enter:(pose,current)=>enterExpedition(pose,current,'aster'),
+ open:expeditionOpen,close:expeditionClose,left:restoreExpedition,isDriving:expeditionDriving,notify:text=>toast(text,''),vehicle:()=>chosen.id,
+ controlsReleased:()=>!input.tilt||input.getTiltState().status!=='ready'||Math.abs(input.tiltRaw-input.tiltZero)<=input.tiltDead,
+ openRolePractice:async lesson=>{
+  const available=()=>!document.hidden&&!asterGames?.active&&!asterGames?.busy&&!asterGames?.opened&&canEnterExpedition('aster')&&noOtherCityRoom();
+  if(!available()||!await requestCityChallenges('horizon-school-entry')||!available())return false;
+  const target=document.getElementById('school-open-'+lesson) as HTMLButtonElement|null;
+  if(!target||target.disabled||!target.getClientRects().length||target.closest('.hidden'))return false;
+  target.click();return !!horizonCity?.opened&&horizonCity.school.id===lesson;
+ },
+ configure:id=>{expeditionVehicleId=id;timeKind='day';weather.pick(timeKind,true);applyWeather();},
+});
 let frontierReplayReturn:{weather:TimeKind;camera:typeof camView;mode:Mode}|null=null;
 frontierCityReplay=mountFrontierCityReplay({scene,canvas:renderer.domElement,capture:()=>{if(frontierCityReplay?.active)camera.copy(frontierCityReplay.camera);if(composer)composer.render();else renderer.render(scene,camera);return renderer.domElement;},host:$('btn-city-challenges').parentElement!,
  canOpen:()=>canEnterExpedition()&&!expeditionOwned()&&!expeditionSocial?.opened&&!expeditionDuty?.opened,
@@ -2260,11 +2278,12 @@ frontierCityReplay=mountFrontierCityReplay({scene,canvas:renderer.domElement,cap
 // Capture catches lazy buttons created later as well as the original menu entries.
 const expeditionTransitions=new Set(['btn-free','btn-taxi','taxi-resume-continue','practice-start','season-continue','btn-duel','btn-drift-practice','btn-city-challenges','btn-gp','btn-start','btn-season','btn-horizon-weekend','btn-drift-challenge','btn-passport','btn-nexus-workshop','btn-nexus-coop','btn-summit-city-race','btn-summit-duty','btn-multiplayer','btn-splitscreen','btn-expedition-daily']);
 document.addEventListener('click',event=>{const id=(event.target as Element)?.closest('button,a')?.id;if(!id)return;
- if(expeditionTransitions.has(id)||id==='btn-frontier-rally'||id==='btn-frontier-tandem-practice'){frontierCityReplay?.stop();expeditionSocial?.stop();expeditionSocial?.close();expeditionDuty?.stop();if(expeditionDuty?.opened)expeditionDuty.close();if(id!=='btn-frontier-rally'){frontierRally?.leave();if(frontierRally?.opened)frontierRally.close();}if(id!=='btn-frontier-tandem-practice'){frontierTandemPractice?.stop();if(frontierTandemPractice?.opened)frontierTandemPractice.close();}}
+ if(id==='btn-aster-games'||expeditionTransitions.has(id)||id==='btn-frontier-rally'||id==='btn-frontier-tandem-practice'){if(id!=='btn-aster-games')asterGames?.stop();frontierCityReplay?.stop();expeditionSocial?.stop();expeditionSocial?.close();expeditionDuty?.stop();if(expeditionDuty?.opened)expeditionDuty.close();if(id!=='btn-frontier-rally'){frontierRally?.leave();if(frontierRally?.opened)frontierRally.close();}if(id!=='btn-frontier-tandem-practice'){frontierTandemPractice?.stop();if(frontierTandemPractice?.opened)frontierTandemPractice.close();}}
  if(['car-use','car-buy','btn-reset','btn-repair','btn-passport','map-passport'].includes(id)&&expeditionOwned()){event.preventDefault();event.stopImmediatePropagation();if(id==='btn-reset'&&expeditionDuty?.active)expeditionDuty.invalidate();else if(id==='btn-reset'&&frontierTandemPractice?.active)frontierTandemPractice.invalidate();else toast('請先離開目前的城市任務並還車。','');}
 },{capture:true});
-addEventListener('pagehide',()=>{frontierCityReplay?.stop();expeditionSocial?.stop();expeditionDuty?.stop();frontierRally?.leave();frontierTandemPractice?.stop();});
+addEventListener('pagehide',()=>{if(ctxLostNow)return;asterGames?.stop();frontierCityReplay?.stop();expeditionSocial?.stop();expeditionDuty?.stop();frontierRally?.leave();frontierTandemPractice?.stop();});
 const expeditionQuery=new URLSearchParams(location.search);
+if(['dual','escort'].includes(expeditionQuery.get('asterGames')??''))setTimeout(()=>asterGames?.open(expeditionQuery.get('asterGames') as 'dual'|'escort'),0);
 if(expeditionQuery.has('social'))setTimeout(()=>expeditionSocial?.open(...beaconSocialQuery(expeditionQuery)),0);
 if(expeditionQuery.has('crew')||expeditionQuery.has('regularity'))setTimeout(()=>expeditionDuty?.open(expeditionQuery.has('regularity')?'rally':'crew'),0);
 if(expeditionQuery.has('rally'))setTimeout(()=>frontierRally?.open(),0);
@@ -3759,14 +3778,27 @@ function pause() {
   showMenu(true);
 }
 $('btn-pause').addEventListener('click', pause);
-// 畫面中斷：先暫停（自由駕駛會順便存位置、聲音全關），再蓋上覆蓋層；點了重新載入（網址參數保留，回到同一條賽道）
+// Persist only supported checkpoints. Reload navigation never represents a live-race checkpoint.
 onCtxLost = () => {
   expeditionPerformance.stop();
+  input.release();
+  const social=expeditionSocial?.active||expeditionSocial?.opened,games=asterGames?.active||asterGames?.opened, online=!!(games&&asterGames?.client?.room||social&&expeditionSocial?.client?.room&&!expeditionSocial.client.offline);
+  const target=games?'games':social?'social':expeditionDuty?.active?'duty':frontierRally?.active?'rally':frontierTandemPractice?.active?'practice':nexusCoop?.active?'coop':summitCityRace?.active?'city-race':nexusWorkshop?.ownsDriving?'workshop':horizonSession?'weekend':inSeasonRound()?'season':mode==='free'?(taxiOn()?'taxi':streetRacing()?'street':'free'):'menu';
+  const message=target==='season'||target==='weekend'?'已嘗試保存支援的全場檢查點；請在原模式確認續賽資料。未完成的排位必須重跑。':target==='games'?'雙控／護送本場未跨重載保存；原席期限內可手動續接，必須全員重新確認角色與操控。':target==='social'?'城市本場即時車況不支援跨重載保存；僅保留既有本瀏覽器原席憑證。':target==='free'||target==='taxi'?'已嘗試保存自由位置與可續行程；請在模式面板確認進度。':'已保存的成績與設定保留；這個玩法未完成的本場不支援精確續接，請在模式面板確認狀態。';
+  // Transport closes without sending leave; the server retains its original 15-second deadline.
+  if(games)asterGames?.client?.disconnect(false);
+  if(social)expeditionSocial?.client?.disconnect(false);
   pause();
+  saveSeasonCheckpoint();writeSave();
+  const at=Date.now(),hint:AsterRecovery={version:1,path:location.pathname,target,message,at,...online?{seatDeadline:at+15000}:{}};
+  const stored=writeAsterRecovery(hint);
   sound.engine(0, 0, false);
+  const text=$('ctx-lost').querySelector('p');if(text)text.textContent=asterRecoveryMessage(hint)+(stored?'':' 導回提示無法存入本分頁，請記下目前模式；重載後可從主選單手動開啟。');
   $('ctx-lost').classList.remove('hidden');
+  installHarborAccessibility().refresh();
+  $('ctx-reload').focus();
 };
-$('ctx-reload').addEventListener('click', () => location.reload());
+if(ctxLostNow)onCtxLost();
 $('btn-reset').addEventListener('click', () => {
   if (typeof summitDuty !== 'undefined' && summitDuty?.active) { summitDuty.invalidate(); return; }
   if (nexusWorkshop?.ownsDriving) { nexusWorkshop.invalidate(); return; }
@@ -3783,6 +3815,7 @@ $('btn-reset').addEventListener('click', () => {
 const BACK_LAYERS = ['tut', 'lb-page', 'ach-page', 'season-page', 'duel-pick'] as const;
 function goBack(): boolean {
   if(!expeditionHud.editor.hidden){expeditionHud.editor.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));return true;}
+  if(asterGames?.opened){asterGames.close();return true;}
   if(expeditionSocial?.opened){expeditionSocial.close();return true;}
   if(expeditionDuty?.opened){expeditionDuty.close();return true;}
   if(frontierRally?.opened){frontierRally.close();return true;}
@@ -4398,7 +4431,7 @@ function streetRacing() {
   return mode === 'free' && !!sr?.active && sr.phase !== 'idle' && sr.phase !== 'offer';
 }
 function streetUsesF1() { return streetRacing() && sr?.options.carId === 'street-f1'; }
-function streetVehicle() { if(frontierRally?.active)return vehicleById('sedan');if(frontierTandemPractice?.active)return vehicleById('muscle'); if(expeditionVehicleId&&expeditionSocial?.active)return vehicleById(expeditionVehicleId); if (summitCityRace?.active && summitCityRace.vehicleId) return vehicleById(summitCityRace.vehicleId); if (nexusWorkshop?.ownsDriving && nexusWorkshop.vehicleId) return vehicleById(nexusWorkshop.vehicleId); return streetRacing() && sr?.options.carId !== 'street-f1' ? vehicleById(sr!.options.carId) : chosen; }
+function streetVehicle() { if(frontierRally?.active)return vehicleById('sedan');if(frontierTandemPractice?.active)return vehicleById('muscle'); if(expeditionVehicleId&&(expeditionSocial?.active||asterGames?.active))return vehicleById(expeditionVehicleId); if (summitCityRace?.active && summitCityRace.vehicleId) return vehicleById(summitCityRace.vehicleId); if (nexusWorkshop?.ownsDriving && nexusWorkshop.vehicleId) return vehicleById(nexusWorkshop.vehicleId); return streetRacing() && sr?.options.carId !== 'street-f1' ? vehicleById(sr!.options.carId) : chosen; }
 let posSaveAcc = 0;
 /** 記下自由駕駛的位置（下次從這裡出發） */
 /** 車子在地面（不在高架上） */
@@ -4417,6 +4450,7 @@ function saveFreePos() {
 }
 function freeStep(dt: number) {
   if(frontierTandemPractice?.active){frontierTandemPractice.step(dt);return;}
+  if(asterGames?.active){asterGames.step(dt);return;}
   if(expeditionSocial?.active){expeditionSocial.step(dt);return;}
   if(expeditionDuty?.active){expeditionDuty.step(dt);return;}
   if(expeditionOwned()) return;
@@ -4618,7 +4652,7 @@ function freeAudio(dt: number) {
   sound.ambience({ city: CIRCUIT ? 0 : inTunnel ? 0.3 : 1, rain: inTunnel ? 0 : Math.max(0, (rl - 0.3) / 0.7), wind: inTunnel ? 0 : rl < 0.3 ? rl / 0.3 : 1 - 0.5 * Math.min(1, (rl - 0.3) / 0.7), tunnel: inTunnel ? 1 : 0 });
 }
 function updateFreeHud(dt: number) {
-  if(expeditionOwned()){$('speed').textContent=String(Math.round(Math.abs(fcar.v)*3.6));$('gear').textContent=fcar.v<-.3?'R':Math.abs(fcar.v)<.3?'N':'D';const route=expeditionSocial?.navInfo()??expeditionDuty?.navInfo()??frontierRally?.navInfo();minimap?.draw(fcar.x,fcar.z,fcar.h,{route:route?.path??null,next:route?.next??null,rivals:[],flags:[],friends:expeditionSocial?.radarInfo()??[],tactical:expeditionSocial?.tacticalInfo()??[]});updateNav(dt);return;}
+  if(expeditionOwned()){$('speed').textContent=String(Math.round(Math.abs(fcar.v)*3.6));$('gear').textContent=fcar.v<-.3?'R':Math.abs(fcar.v)<.3?'N':'D';const route=asterGames?.navInfo()??expeditionSocial?.navInfo()??expeditionDuty?.navInfo()??frontierRally?.navInfo();minimap?.draw(fcar.x,fcar.z,fcar.h,{route:route?.path??null,next:route?.next??null,rivals:[],flags:[],friends:expeditionSocial?.radarInfo()??[],tactical:expeditionSocial?.tacticalInfo()??[]});updateNav(dt);return;}
   if (summitCityRace?.active) { $('speed').textContent = String(Math.round(Math.abs(fcar.v) * 3.6)); $('gear').textContent = fcar.v < -.3 ? 'R' : Math.abs(fcar.v) < .3 ? 'N' : String(carGear(Math.abs(fcar.v)).n); const route = summitCityRace.navInfo(); minimap?.draw(fcar.x, fcar.z, fcar.h, { route: route?.path ?? null, next: route?.next ?? null, rivals: [], flags: [] }); updateNav(dt); return; }
   if (typeof summitDuty !== 'undefined' && summitDuty?.active) { $('speed').textContent = String(Math.round(Math.abs(fcar.v) * 3.6)); $('gear').textContent = fcar.v < -.3 ? 'R' : Math.abs(fcar.v) < .3 ? 'N' : 'D'; const route = summitDuty.navInfo(); minimap?.draw(fcar.x, fcar.z, fcar.h, { route: route?.path ?? null, next: route?.next ?? null, rivals: [], flags: [] }); updateNav(dt); return; }
   nexusWorkshop?.refreshHud();
@@ -4965,6 +4999,7 @@ renderer.setAnimationLoop(() => {
   weather.stepPicked(dt, applyWeather); // 設定選了雨天／雨夜：雨慢慢下大，不是一選就整組換
   summitCityRace?.frame(renderNow, rawDelta);
   frontierRally?.frame(renderNow,rawDelta);
+  asterGames?.frame(dt);
   const gpReplayDraw=state!=='replay'||(drawFrame?pulseReplayGate.sample({playing:!replayPaused,cameraMoving:voyagerPhoto.active,transient:weather.rainLevel>0||timeKind==='auto'}):!replayPaused);
   if(state!=='replay')pulseReplayGate.request();
   if (state === 'replay') {if(gpReplayDraw)replayFrame(dt);} else updateVisuals(dt, visualDt);
@@ -5063,7 +5098,7 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator && !BOT) {
 }
 
 // 讓 Chrome 截圖測試或除錯時可以從外部看狀態
-(window as unknown as { __gp: unknown }).__gp = { car, track, renderer, scene, input, damage, fcar, get trains() { return trains; }, get peds() { return peds; }, get stream() { return cityStream; }, sound, get weather() { return weather; }, applyWeather: () => applyWeather(), field, get composer() { return composer; }, get pedzones() { return pedzones; }, camera, get breakables() { return breakables; }, get collider() { return collider; }, drift, step: (dt: number) => step(dt), get state() { return state; }, get qualiRun() { return qualiRun; }, get surface() { return surface; }, get deckPath() { return deckPath; }, get cityData() { return cityDataRef; }, get traffic() { return traffic; }, get police() { return police; }, get sr() { return sr; }, get nav() { return nav; }, setNav: (x: number, z: number, nm?: string) => setNav(x, z, nm), get router() { return router; }, freeStep, updateFreeHud, checkpointTaxi, streetUsesF1, streetVehicle, get taxi() { return taxi; }, driftChallenge, streetSeries, get evolutionCity() { return evolutionCity; }, get horizonCity() { return horizonCity; }, get streetSystemsReady() { return streetSystemsReady; }, sessionLaps, save, playerProgress, get lapTime() { return lapTime; }, get lapValid() { return lapValid; }, get replayT() { return replayT; }, get replayPaused() { return replayPaused; }, pulseReplayGate, pulseNight, get mapOpen() { return mapOpen; } };
+(window as unknown as { __gp: unknown }).__gp = { car, track, renderer, scene, input, damage, fcar, get trains() { return trains; }, get peds() { return peds; }, get stream() { return cityStream; }, sound, get weather() { return weather; }, applyWeather: () => applyWeather(), field, get composer() { return composer; }, get pedzones() { return pedzones; }, camera, get breakables() { return breakables; }, get collider() { return collider; }, drift, step: (dt: number) => step(dt), get state() { return state; }, get qualiRun() { return qualiRun; }, get surface() { return surface; }, get deckPath() { return deckPath; }, get cityData() { return cityDataRef; }, get traffic() { return traffic; }, get police() { return police; }, get sr() { return sr; }, get nav() { return nav; }, setNav: (x: number, z: number, nm?: string) => setNav(x, z, nm), get router() { return router; }, freeStep, updateFreeHud, checkpointTaxi, streetUsesF1, streetVehicle, get taxi() { return taxi; }, driftChallenge, streetSeries, get evolutionCity() { return evolutionCity; }, get horizonCity() { return horizonCity; }, get streetSystemsReady() { return streetSystemsReady; }, sessionLaps, save, playerProgress, get lapTime() { return lapTime; }, get lapValid() { return lapValid; }, get replayT() { return replayT; }, get replayPaused() { return replayPaused; }, pulseReplayGate, pulseNight, get asterGames(){return asterGames;}, get savePerformance(){return getSavePerformanceStats();}, get mapOpen() { return mapOpen; } };
 Object.defineProperties((window as unknown as { __gp: object }).__gp, { gpChallenge: { value: gpChallenge }, activeGhost: { get: () => ghostShareUi?.active ?? save.ghost } });
 Object.defineProperties((window as unknown as { __gp: object }).__gp, { practiceRun: { get: () => practiceRun }, practiceRewind: { value: practiceRewind }, horizonSession: { get: () => horizonSession } });
 Object.defineProperty((window as unknown as { __gp: object }).__gp, 'summitDuty', { get: () => summitDuty });
@@ -5078,5 +5113,23 @@ Object.defineProperty((window as unknown as { __gp: object }).__gp, 'summitCityR
 Object.defineProperty((window as unknown as {__gp:object}).__gp,'frontierCityReplay',{get:()=>frontierCityReplay});
 Object.defineProperties((window as unknown as {__gp:object}).__gp,{frontierRally:{get:()=>frontierRally},frontierTandemPractice:{get:()=>frontierTandemPractice},expeditionSocial:{get:()=>expeditionSocial},expeditionDuty:{get:()=>expeditionDuty},expeditionPerformance:{value:expeditionPerformance},expeditionHud:{value:expeditionHud},expeditionDaily:{value:expeditionDaily},racingTools:{get:()=>racingTools}});
 if (new URLSearchParams(location.search).has('coop')) nexusCoop?.open();
-mountAtlasPlatform({flush:writeSave,parseMain:parseSaveFile,beginRestore:beginStorageRestore,openCityChallenges:requestCityChallenges});
+mountAtlasPlatform({
+ flush:writeSave,parseMain:parseSaveFile,beginRestore:beginStorageRestore,openCityChallenges:requestCityChallenges,
+ schoolProgress:()=>({brake:!!save.horizonCity?.school.brake,slalom:!!save.horizonCity?.school.slalom}),
+ openPractice:()=>{
+  if(!practiceUi)return false;
+  if(state==='replay')endReplay();
+  if(state==='results')$('btn-menu').click();
+  if(menu.classList.contains('hidden'))return false;
+  menuTab(practiceUi.panel.closest<HTMLElement>('[data-pane]')?.dataset.pane??'records');
+  for(let e:HTMLElement|null=practiceUi.panel;e;e=e.parentElement)if(e instanceof HTMLDetailsElement)e.open=true;
+  practiceUi.panel.tabIndex=-1;practiceUi.panel.scrollIntoView({block:'start'});practiceUi.panel.focus({preventScroll:true});
+  return true;
+ },
+});
 mountLanternWeeklyRun(text=>toast(text,'purple'));
+mountAsterRecovery(readAsterRecovery(location.pathname),target=>{
+ const id:Record<string,string>={season:'btn-season',weekend:'btn-horizon-weekend',social:'btn-expedition-social',duty:'btn-expedition-duty',rally:'btn-frontier-rally',practice:'btn-frontier-tandem-practice',coop:'btn-nexus-coop','city-race':'btn-summit-city-race',workshop:'btn-nexus-workshop',games:'btn-aster-games'};
+ if(id[target])document.getElementById(id[target])?.click();
+ else toast(target==='taxi'?'請按計程車，確認已保存行程後再繼續。':target==='street'?'請按街頭比賽確認站間系列進度；未完本場需重跑。':target==='free'?'請按自由駕駛，從已保存位置繼續。':'請從主選單選擇模式。','');
+});

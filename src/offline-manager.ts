@@ -11,7 +11,12 @@ interface OfflineDependencies {
   isCurrent?: () => boolean;
   estimate?: () => Promise<{ usage?: number; quota?: number }>;
   requestTimeoutMs?: number;
+  readConcurrency?: number;
 }
+export interface OfflineVerificationStats { declarations: number; unique: number; reused: number; cacheMatches: number; bodyReads: number; digests: number; maxConcurrentReads: number; elapsedMs: number }
+interface VerificationRound { values: Map<string, Promise<boolean>>; run(work: () => Promise<boolean>): Promise<boolean>; stats: OfflineVerificationStats; started: number }
+const integrityKey = (tile: OfflineTile) => JSON.stringify([tile.url, tile.bytes, tile.sha256]);
+const clock = () => globalThis.performance?.now() ?? Date.now();
 const READY = '/__taipei-gp-offline-ready__';
 const hexDigest = async (bytes: ArrayBuffer): Promise<string> => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (n) => n.toString(16).padStart(2, '0')).join('');
 const errorText = (e: unknown) => e instanceof Error ? e.message : String(e);
@@ -44,6 +49,9 @@ export function offlineRegions(index: TileIndex, integrity: unknown): OfflineReg
 export class OfflineRegionManager {
   private controller: AbortController | null = null;
   private deleting = false;
+  private verificationStats: OfflineVerificationStats | null = null;
+  private activeReads = 0;
+  private readQueue: (() => void)[] = [];
   constructor(readonly regions: OfflineRegion[], private cache: Cache, private deps: OfflineDependencies) {}
   get busy() { return this.controller !== null || this.deleting; }
   get downloading() { return this.controller !== null; }
@@ -53,19 +61,46 @@ export class OfflineRegionManager {
     const wanted = new Set(ids);
     return this.regions.filter((r) => wanted.has(r.id)).flatMap((r) => r.tiles);
   }
-  private async verified(tile: OfflineTile) {
-    const response = await this.cache.match(tile.url, { ignoreSearch: true });
-    if (!response?.ok) return false;
-    try { const body = await response.arrayBuffer(); return body.byteLength === tile.bytes && await this.deps.digest(body) === tile.sha256; }
-    catch { return false; }
+  /** 只公開計數；結果不跨操作保存。下一次檢查必定重新讀 cache／SHA。 */
+  getVerificationStats(): OfflineVerificationStats | null { return this.verificationStats && { ...this.verificationStats }; }
+  private round(): VerificationRound {
+    const stats: OfflineVerificationStats = { declarations: 0, unique: 0, reused: 0, cacheMatches: 0, bodyReads: 0, digests: 0, maxConcurrentReads: 0, elapsedMs: 0 };
+    const limit = Math.max(1, Math.min(8, Math.floor(this.deps.readConcurrency ?? 4) || 4));
+    let roundActive = 0;
+    const drain = () => { while (this.activeReads < limit && this.readQueue.length) this.readQueue.shift()!(); };
+    return { values: new Map(), stats, started: clock(), run: (work) => new Promise<boolean>((resolve, reject) => {
+      this.readQueue.push(() => { this.activeReads++; roundActive++; stats.maxConcurrentReads = Math.max(stats.maxConcurrentReads, roundActive); void work().then(resolve, reject).finally(() => { this.activeReads--; roundActive--; drain(); }); }); drain();
+    }) };
   }
-  async snapshot(): Promise<OfflineRegionState[]> {
+  private finishRound(round: VerificationRound) { round.stats.elapsedMs = Math.max(0, clock() - round.started); this.verificationStats = { ...round.stats }; }
+  private verified(tile: OfflineTile, round: VerificationRound): Promise<boolean> {
+    round.stats.declarations++;
+    const key = integrityKey(tile), previous = round.values.get(key);
+    if (previous) { round.stats.reused++; return previous; }
+    round.stats.unique++;
+    const checked = round.run(async () => {
+      this.assertCurrent(); round.stats.cacheMatches++;
+      const response = await this.cache.match(tile.url, { ignoreSearch: true });
+      let valid = false;
+      if (response?.ok) try {
+        round.stats.bodyReads++; const body = await response.arrayBuffer();
+        if (body.byteLength === tile.bytes) { round.stats.digests++; valid = await this.deps.digest(body) === tile.sha256; }
+      } catch { /* 損壞或無法讀取的 body 仍可下載修復。 */ }
+      this.assertCurrent(); return valid;
+    });
+    round.values.set(key, checked); return checked;
+  }
+  private async rows(round: VerificationRound): Promise<OfflineRegionState[]> {
     this.assertCurrent();
     const rows = await Promise.all(this.regions.map(async (r) => {
-      const valid = await Promise.all(r.tiles.map((t) => this.verified(t)));
+      const valid = await Promise.all(r.tiles.map((t) => this.verified(t, round)));
       return { id: r.id, name: r.name, total: r.tiles.length, cached: valid.filter(Boolean).length, bytes: r.tiles.reduce((n, t) => n + t.bytes, 0), cachedBytes: r.tiles.reduce((n, t, i) => n + (valid[i] ? t.bytes : 0), 0) };
     }));
     this.assertCurrent(); return rows;
+  }
+  async snapshot(): Promise<OfflineRegionState[]> {
+    const round = this.round();
+    try { return await this.rows(round); } finally { this.finishRound(round); }
   }
   private async fetchBytes(tile: OfflineTile, signal: AbortSignal): Promise<ArrayBuffer> {
     const transfer = new AbortController();
@@ -84,17 +119,17 @@ export class OfflineRegionManager {
       })()]);
     } finally { clearTimeout(timer); signal.removeEventListener('abort', stop); }
   }
-  async download(ids: readonly string[], progress: (state: OfflineProgress) => void = () => {}): Promise<{ downloaded: number; cancelled: boolean }> {
+  async download(ids: readonly string[], progress: (state: OfflineProgress) => void = () => {}): Promise<{ downloaded: number; cancelled: boolean; states?: OfflineRegionState[] }> {
     if (this.busy) throw new Error('請先等待目前操作完成。');
     this.assertCurrent();
     const controller = new AbortController(); this.controller = controller;
     let downloaded = 0, downloadedBytes = 0;
+    const round = this.round();
     try {
-      const tiles: OfflineTile[] = [];
-      for (const tile of this.selected(ids)) {
-        if (controller.signal.aborted) throw abortError();
-        if (!(await this.verified(tile))) tiles.push(tile);
-      }
+      const selected = [...new Map(this.selected(ids).map((tile) => [integrityKey(tile), tile])).values()];
+      const valid = await Promise.all(selected.map((tile) => this.verified(tile, round)));
+      if (controller.signal.aborted) throw abortError();
+      const tiles = selected.filter((_, index) => !valid[index]);
       const estimate = await this.deps.estimate?.().catch(() => undefined), needed = tiles.reduce((n, t) => n + t.bytes, 0);
       if (estimate?.quota != null && estimate.usage != null && estimate.quota - estimate.usage < needed * 1.15) throw new Error(`儲存空間不足，選區約需 ${mb(needed)}。請先刪除不需要的區域。`);
       for (const tile of tiles) {
@@ -107,22 +142,25 @@ export class OfflineRegionManager {
         this.assertCurrent();
         if (controller.signal.aborted) throw abortError();
         await this.cache.put(tile.url, new Response(body, { status: 200, headers: { 'Content-Type': tile.contentType ?? 'application/json' } }));
+        this.assertCurrent(); round.values.set(integrityKey(tile), Promise.resolve(true));
         downloaded++; downloadedBytes += tile.bytes;
         progress({ done: downloaded, total: tiles.length, downloadedBytes, current: tile.url });
       }
-      return { downloaded, cancelled: controller.signal.aborted };
+      if (controller.signal.aborted) return { downloaded, cancelled: true };
+      const states = await this.rows(round); this.assertCurrent();
+      return { downloaded, cancelled: false, states };
     } catch (error) {
       if (controller.signal.aborted) return { downloaded, cancelled: true };
       if (error && typeof error === 'object' && 'name' in error && error.name === 'QuotaExceededError') throw new Error('瀏覽器儲存空間不足，已完成的區塊仍保留。請先刪除不需要的區域。');
       throw error;
-    } finally { if (this.controller === controller) this.controller = null; }
+    } finally { this.finishRound(round); if (this.controller === controller) this.controller = null; }
   }
   async remove(ids: readonly string[]): Promise<number> {
     if (this.busy) throw new Error('請先取消下載並等待目前操作完成。');
     this.assertCurrent(); this.deleting = true;
     try {
       let removed = 0;
-      for (const tile of this.selected(ids)) { this.assertCurrent(); if (await this.cache.delete(tile.url, { ignoreSearch: true })) removed++; }
+      for (const url of new Set(this.selected(ids).map((tile) => tile.url))) { this.assertCurrent(); if (await this.cache.delete(url, { ignoreSearch: true })) removed++; }
       return removed;
     } finally { this.deleting = false; }
   }

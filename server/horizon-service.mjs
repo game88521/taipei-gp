@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import {checkpointRoomCount} from './aster-checkpoint-ledger.mjs';
 import { Car, multiplayerCarsOverlap } from './physics.mjs';
 import { defaultHorizon, parseHorizon, horizonRequired, parseRoomPreset } from '../shared/multiplayer-horizon.ts';
 import { defaultEvolution } from '../shared/multiplayer-evolution.ts';
@@ -40,7 +41,7 @@ export function horizonReceive(service, client, m, now) {
     }
     const preset = parseRoomPreset(m.preset);
     if (!preset||!meridianPresetCapabilities(preset,m.clientCapabilities)) { service.fail(client, 'INVALID_PRESET', m); return true; }
-    if (service.rooms.size >= service.maxRooms) { service.fail(client, 'SERVER_FULL', m); return true; }
+    if (checkpointRoomCount(service) >= service.maxRooms) { service.fail(client, 'SERVER_FULL', m); return true; }
     let selected;
     try { for (const id of new Set([preset.trackId, ...preset.trackIds,...(preset.advanced?.meridian.mode==='championship'?preset.advanced.meridian.trackIds:[])])) { const t = service.trackFor(id); if (id === preset.trackId) selected = t; } }
     catch { service.fail(client, 'TRACK_UNAVAILABLE', m); return true; }
@@ -57,8 +58,8 @@ export function horizonReceive(service, client, m, now) {
     const host=service.makePlayer(created,m.name.trim(),m,now);host.client=client;created.players.set(host.id,host);created.hostId=host.id;meridianAdded(created,host);
     if(created.arena?.mode==='relay')created.arena.teams[host.id]='red';
     for(let i=0;i<(preset.advanced?.summit.ai??0);i++){const bot=service.makePlayer(created,`巡航 AI ${i+1}`,m,now);bot.isAi=true;bot.token=null;bot.client=null;summitResetPlayer(created,bot);created.players.set(bot.id,bot);}
-    service.rooms.set(code, created);client.room=created;client.player=host;service.welcome(client,m,now);service.broadcast(created,'room',now);
     if (created.series) created.series.originalHostId = created.hostId;
+    service.rooms.set(code, created);client.room=created;client.player=host;service.welcome(client,m,now);service.broadcast(created,'room',now);
     return true;
   }
   if (client.viewer) {
