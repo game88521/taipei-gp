@@ -20,7 +20,7 @@ export class SeriesCheckpointSigner {
   capability() { return { persistent: this.persistent, ttlSeconds: CHECKPOINT_TTL_SECONDS, lineage:this.ledger.capability() }; }
   sign(payload, now) {
     const {previous,...summary}=payload,fingerprint=seatHash(JSON.stringify(payload));let candidate=this.pending.get(fingerprint);
-    if(candidate)return this.ledger.publish('series',candidate.data,previous?.generation??0,now).then(()=>{this.pending.delete(fingerprint);return candidate.result;});
+    if(candidate)return this.publish(candidate,fingerprint,previous?.generation??0,now);
     const data = { ...summary, lineage:previous?.lineage??randomBytes(12).toString('hex'),generation:(previous?.generation??0)+1,id:randomBytes(12).toString('hex'),schema: 1, catalogStamp: CATALOG_STAMP, physics: PHYSICS_VERSION, issuedAt: now, expiresAt: now + CHECKPOINT_TTL_SECONDS * 1000 };
     const encoded = Buffer.from(JSON.stringify(data)).toString('base64url');
     const token = `${encoded}.${createHmac('sha256', this.key).update(encoded).digest('base64url')}`;
@@ -28,14 +28,16 @@ export class SeriesCheckpointSigner {
     const result={ token, expiresAt: data.expiresAt, persistent: this.persistent, lineage:data.lineage,generation:data.generation };
     if(!this.ledger.persistent)return result;
     if(this.pending.size>=64)throw Error('Checkpoint storage confirmation queue full');this.pending.set(fingerprint,{data,result});
-    return this.ledger.publish('series',data,previous?.generation??0,now).then(()=>{this.pending.delete(fingerprint);return result;});
+    return this.publish({data,result},fingerprint,previous?.generation??0,now);
   }
+  async publish(candidate,fingerprint,previous,now){await this.ledger.publish('series',candidate.data,previous,now);if(this.ledger.recovery){const lease=await this.ledger.recovery.prepare('series',candidate.data,this.owner);await lease.mount();const leases=this.recoveryLeases??=new Map(),key=candidate.result.lineage+':'+candidate.result.generation;for(const [oldKey,oldLease]of leases)if(oldKey.startsWith(candidate.result.lineage+':')&&oldKey!==key){if(!oldLease.bindings.size)oldLease.stop();leases.delete(oldKey);}leases.set(key,lease);lease.watch(this,key,()=>{if(leases.get(key)===lease)leases.delete(key);});}this.pending.delete(fingerprint);return candidate.result;}
+  recoveryLease(checkpoint){return this.recoveryLeases?.get(checkpoint.lineage+':'+checkpoint.generation);}
   verify(token, now) {
     const data=this.verifyLocal(token,now);if(!data||!this.ledger.persistent)return data;
     if(!/^[a-f0-9]{24}$/.test(data.lineage)||!/^[a-f0-9]{24}$/.test(data.id)||!Number.isSafeInteger(data.generation)||data.generation<1)return null;
     return this.ledger.check('series',data).then(()=>data);
   }
-  claim(data){return this.ledger.persistent?this.ledger.claim('series',data,this.owner):undefined;}
+  claim(data){return this.ledger.recovery?this.ledger.recovery.prepare('series',data,this.owner):this.ledger.persistent?this.ledger.claim('series',data,this.owner):undefined;}
   verifyLocal(token, now) {
     try {
       if (typeof token !== 'string' || Buffer.byteLength(token) > MAX_CHECKPOINT_BYTES || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(token)) return null;

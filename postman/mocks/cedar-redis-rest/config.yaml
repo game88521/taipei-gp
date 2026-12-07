@@ -1,0 +1,11 @@
+version: 1
+id: 3aea90ae-77dc-4dd6-b84c-4f7354ed60dc
+name: Cedar loopback Redis REST EVAL dependency
+slug: cedar-loopback-redis-rest-eval-d
+protocol: http
+port: 4518
+interceptRequests: true
+scenarios:
+  - name: default
+    path: ./default.js
+    default: true

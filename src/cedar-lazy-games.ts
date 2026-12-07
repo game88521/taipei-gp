@@ -1,0 +1,7 @@
+import {lazyCity} from './summit-lazy-city';
+type DualMount=typeof import('./cedar-dual-ui').mountCedarDualPractice;
+type EscortMount=typeof import('./cedar-escort-ui').mountCedarEscortBattle;
+type RidesMount=typeof import('./cedar-rides-ui').mountCedarRides;
+export const mountCedarDualPractice:DualMount=hooks=>lazyCity<ReturnType<DualMount>>({id:'btn-cedar-dual',text:'單人 AI 搭檔雙控',hooks,insert:b=>{b.hidden=!hooks.isCity;hooks.host.append(b);},load:async()=>(await import('./cedar-dual-ui')).mountCedarDualPractice,notify:hooks.notify,fallback:{active:false,busy:false,opened:false,mode:'local-ai-dual',practice:null,step(){},frame(){},navInfo:()=>null}});
+export const mountCedarEscortBattle:EscortMount=hooks=>lazyCity<ReturnType<EscortMount>>({id:'btn-cedar-escort',text:'NPC 護送攻防戰',hooks,insert:b=>{b.hidden=!hooks.isCity;hooks.host.append(b);},load:async()=>(await import('./cedar-escort-ui')).mountCedarEscortBattle,notify:hooks.notify,fallback:{active:false,busy:false,opened:false,mode:'escort-versus',client:null,step(){},frame(){},navInfo:()=>null}});
+export const mountCedarRides:RidesMount=hooks=>lazyCity<ReturnType<RidesMount>>({id:'btn-cedar-rides',text:'城市動態共乘／合作派遣',hooks,insert:b=>{b.hidden=!hooks.isCity;hooks.host.append(b);},load:async()=>(await import('./cedar-rides-ui')).mountCedarRides,notify:hooks.notify,fallback:{active:false,busy:false,opened:false,mode:'solo-rides',local:null,client:null,step(){},frame(){},navInfo:()=>null}});

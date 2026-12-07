@@ -1,5 +1,6 @@
 import {randomUUID,randomBytes} from 'node:crypto';
 import {checkpointFlow,reserveCheckpointRoom} from './aster-checkpoint-ledger.mjs';
+import {bindCedarRoom,releaseCedarRoom} from './cedar-checkpoint-recovery.mjs';
 import {defaultEvolution} from '../shared/multiplayer-evolution.ts';
 import {defaultHorizon} from '../shared/multiplayer-horizon.ts';
 import {defaultArena} from '../shared/multiplayer-arena.ts';
@@ -8,7 +9,9 @@ const status=(s,r)=>{const x=r.checkpointSession;if(!x)return;const ready=x.acks
 export function checkpointPublish(...args){return checkpointFlow(publish(...args));}
 function* publish(s,r,{kind,state,previous},now){
  const players=[...r.players.values()];if(players.length<2||players.some(p=>p.isAi||!p.connected||!p.client||p.expired||!p.supportsMeridian))throw Error('站間保存需要全員新版原席連線。');
+ yield r.cedarRecovery?.pauseForPublication();
  const revision=r.lobbyRevision,sealed=yield s.meridianCheckpoints.seal({kind,state,seats:players.map(p=>({ref:p.id,slot:p.slot,name:p.name})),previous});r.checkpointLineage={lineage:sealed.lineage,generation:sealed.generation};if(s.closed||s.rooms.get(r.code)!==r||r.lobbyRevision!==revision||players.some(p=>!p.connected||!p.client))throw Error('保存期間房間或原席已變更，請重試。');if(r.checkpointSession)s.meridianCheckpoints.forget(r.checkpointSession.kind,r.checkpointSession.sealed.id,r);r.checkpointSession={kind,sealed,acks:new Set(),revision:r.lobbyRevision};
+ s.meridianCheckpoints.active(kind,sealed.id,()=>r);bindCedarRoom(s,r,r.cedarRecovery);
  for(const seat of sealed.seats){const p=r.players.get(seat.ref);s.send(p.client,{type:'checkpoint-seat',v:MERIDIAN_CHECKPOINT_VERSION,ticket:sealed.ticket,seatId:seat.seatId,secret:seat.secret,persistentSigning:s.meridianCheckpoints.persistentSigning});}status(s,r);r.updatedAt=now;return sealed;
 }
 export function checkpointAck(...args){return checkpointFlow(ack(...args));}
@@ -35,4 +38,4 @@ export function checkpointAttach(s,c,m,{room,playerId},now){
  c.room=room;c.player=p;room.emptySince=null;room.updatedAt=now;
  s.welcome(c,m,now);s.broadcast(room,'room',now);return p;
 }
-export function checkpointForget(s,r){const x=r.restoredCheckpoint;if(x)s.meridianCheckpoints.forget(x.kind,x.id,r);if(r.checkpointSession)s.meridianCheckpoints.forget(r.checkpointSession.kind,r.checkpointSession.sealed.id,r);}
+export function checkpointForget(s,r){releaseCedarRoom(r);const x=r.restoredCheckpoint;if(x)s.meridianCheckpoints.forget(x.kind,x.id,r);if(r.checkpointSession)s.meridianCheckpoints.forget(r.checkpointSession.kind,r.checkpointSession.sealed.id,r);}

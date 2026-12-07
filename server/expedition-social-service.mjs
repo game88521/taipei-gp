@@ -1,4 +1,5 @@
 import {dispatchCheckpointMessage,checkpointRoomCount} from './aster-checkpoint-ledger.mjs';
+import {cedarRoomAllowed,consumeCedarRoom} from './cedar-checkpoint-recovery.mjs';
 import {clearAsterPlanVotes} from './aster-party-plan.mjs';
 import {ASTER_PARTY_PLAN_VERSION} from '../shared/aster-party-plan.ts';
 import {ASTER_MIXED_VERSION} from '../shared/aster-mixed.ts';
@@ -53,6 +54,7 @@ export class ExpeditionSocialService {
     });ws.on('close',()=>this.drop(c));ws.on('error',()=>this.drop(c));return c;
   }
   receive(c,m,now=this.now()){
+    if(!cedarRoomAllowed(this,c.room??this.rooms.get(m.code),m.type==='start',m.type==='checkpoint-export'))throw seatError('CHECKPOINT_LEASE_LOST','站間租約未確認；已停止舊房操作。');
     const checkpointWork=partyCheckpointReceive(this,c,m,now);if(checkpointWork)return checkpointWork;
     if(m.type==='ping'){this.send(c,{type:'pong',sentAt:m.sentAt,serverTime:now});return;}
     if(m.type==='watch'){
@@ -178,6 +180,7 @@ export class ExpeditionSocialService {
       if(r.party&&r.party.rounds.length>=PARTY_ROUND_LIMIT)throw Error('派對已完成20場，請先下載成績並結束派對');
       if(p.id!==r.hostId||r.phase!=='lobby'||m.revision!==r.revision||r.players.size<(r.practice?1:r.mixed?2:r.ctf||r.control||r.dispatch?4:r.rotation?3:r.mode==='cruise'||r.orienteer?1:2)||![...r.players.values()].every(q=>q.client&&q.ready))throw Error('需由房主等待所有人準備後起跑');
       if(r.mixed&&[...r.players.values()].filter(q=>!q.bot).length<2)throw Error('混合隊戰至少兩位真人');
+      const pending=consumeCedarRoom(r,()=>this.receive(c,m,this.now()));if(pending)return pending;
       if(r.practice||r.mixed){if(r.practice)r.practice.completed=false;this.populatePractice(r,now);}
       r.recorder.reset();r.recorder=new CityReplayRecorder({source:'social',mode:r.mode});r.round++;r.leg=0;r.runId=id(12);r.phase='countdown';r.startAt=now+3000;r.endsAt=r.startAt+(r.mode==='tandem'?60000:r.orienteer||r.dispatch?ORBIT_CITY_DURATION_MS:r.mode==='chase'||r.crown||r.ctf||r.control?CROWN_DURATION_MS:1800000);r.reason='';r.simAt=r.startAt;
       resetOrbitModes(r);rotationStart(r);resetConvoy(r);resetCrown(r,true);resetCtf(r);resetControl(r);this.assign(r);for(const q of r.players.values()){q.points=q.combo=q.maxCombo=q.captureMs=0;q.outcome='';this.place(r,q);}this.record(r,now);r.recorder.event(now,'round');if(r.crown)r.recorder.event(now,'crown',[[...r.players.values()].find(q=>q.slot===r.crown.holderSlot).id],'crown-start');this.broadcast(r,now);return;
@@ -264,6 +267,7 @@ export class ExpeditionSocialService {
   }
   tick(now=this.now()){
     for(const r of this.rooms.values()){
+      if(!cedarRoomAllowed(this,r))continue;
       if(rotationPause(this,r,now))continue;
       r.marks=r.marks.filter(m=>m.expiresAt>now);
       for(const p of [...r.players.values()])if(!p.client&&p.disconnectedAt!==null&&now>seatExpires(p)){

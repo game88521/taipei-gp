@@ -13,7 +13,7 @@ import { disposeMultiplayerScene } from './multiplayer-scene-resources';
 import type { CarModel } from './carModel';
 import type { PadSample } from './input';
 import { AsterSplitPresentation } from './aster-perf-split';
-import { mountExpeditionPerformance } from './expedition-performance-ui';
+import { mountCedarPerformance as mountExpeditionPerformance } from './cedar-lazy-tools';
 
 await acquireAtlasPageLease();
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;

@@ -1,0 +1,132 @@
+purpose:
+  stands_in_for: >-
+    The application's Redis REST dependency for Aster v1 and Cedar station-only
+    EVAL scripts. This is an explicit JavaScript model, not a Redis server.
+  unblocks: >-
+    Local caller tests for real HTTP serialization, committed-write response
+    timeouts, lease fencing, original ticket expiry, and fail-closed behavior.
+assumptions:
+  - id: local-model-preserves-original-ticket-expiry
+    status: supported
+    claim: >-
+      Within the local model scenarios, prepare, mount, renew and consume keep
+      the source and lease record expiry at the source ticket's original expiry.
+    reason: >-
+      The model stores absolute expiries, and the real REST caller scenarios
+      inspect both keys before and after handoff and consume.
+    verification: >-
+      On 2026-12-04, node postman/cedar/verify-fixture.mjs passed 7 cases over
+      24 loopback HTTP requests. No real Redis execution was performed.
+    source: >-
+      tools/dev-tests/cedar-recovery-http-fixture.mjs;
+      postman/cedar/verify-fixture.mjs; server/cedar-checkpoint-recovery.mjs
+    updated_at: "2026-12-04"
+  - id: harness-separates-normal-and-fault-timeouts
+    status: supported
+    claim: >-
+      The revised local harness gives normal requests 3000 ms and applies a
+      250 ms caller deadline only to an explicitly injected prepare or consume
+      whose successful model write is followed by a 1000 ms response delay.
+    reason: >-
+      A single 50 ms deadline for every request intermittently classified
+      normal first-fetch startup as a storage failure. Request state and raw
+      client errors distinguish that harness problem from a JSON parser fault.
+    verification: >-
+      On 2026-12-04, reproduced the old harness failure: normal publish returned
+      fixture 200/ok with responseWritten=true and a committed row, while the
+      raw client recorded 504/upstream-timeout at 59 ms under its 50 ms limit.
+      The preserved before run also contains passing attempts, demonstrating
+      intermittence. After separating deadlines, direct 7/7 cases passed with
+      24 HTTP requests: the captured after-run's normal first publish took
+      82 ms and succeeded; only the two injected windows produced 504, at
+      271 and 265 ms. The revised Postman
+      run passed with six caller commands; normal first publish took 90 ms.
+      State/trace assertions require committed-before-delay and remain intact.
+    source: >-
+      postman/cedar/verify-fixture.mjs; postman/cedar/verify-simulation.mjs;
+      tools/dev-tests/cedar-fixture-timeout-before-20261204-134014-attempt-3.log;
+      tools/dev-tests/cedar-postman-timeout-fix-20261204.ndjson;
+      tools/dev-tests/cedar-postman-timeout-fix-20261204-result.json
+    updated_at: "2026-12-04"
+  - id: caller-retries-committed-consume-with-same-fence
+    status: supported
+    claim: >-
+      In the exercised local scenarios, a consume committed before an HTTP
+      timeout can be confirmed by the same owner and epoch after the old lease
+      deadline; another owner cannot reopen the started ticket.
+    reason: >-
+      Both direct fixture and Postman simulation runs used the real createStore
+      and CedarCheckpointRecovery caller, inspected the started state after
+      the timeout, retried after advancing model and monotonic clocks, and
+      observed the expected duplicate-owner rejection.
+    verification: >-
+      On 2026-12-04, Postman CLI 1.74.0 ran the local .sim.yaml with --port auto
+      --output ndjson --no-history. verify-simulation.mjs passed with six
+      dependency HTTP commands. Request events were inspected and included
+      publish, prepare, mount, the delayed consume, its retry, and the rejected
+      other-owner prepare. Only the caller/model requests were counted as
+      externalRequests=0. Startup failures were corrected before this pass:
+      the CLI required a config.yaml file path; its CommonJS loader needed a
+      synchronous module import; interceptRequests had already parsed req.body.
+    source: >-
+      postman/cedar/verify-simulation.mjs;
+      postman/mocks/cedar-redis-rest/default.js;
+      postman/simulations/cedar-recovery/cedar-recovery.sim.yaml;
+      server/cedar-checkpoint-recovery.mjs
+    updated_at: "2026-12-04"
+  - id: provider-executes-lua-and-redis-time-contract
+    status: unknown
+    claim: >-
+      The real Redis REST provider executes the committed Lua including TIME,
+      KEEPTTL, atomic source/lease writes and original ticket expiration exactly
+      as the application's script requires.
+    reason: >-
+      The stand-in models the intended script operations in JavaScript and
+      cannot establish Lua syntax, provider compatibility, eviction policy,
+      production configuration or real Redis timing semantics.
+    verification: >-
+      On 2026-12-04, read both source scripts and ran local caller/model checks
+      only. No credentials were read, no provider requests were sent, no cloud
+      mock was searched/pulled/pushed/deployed, and no production configuration
+      was inspected. Owner search was skipped: these are application-specific
+      Lua contracts, and this CLI does not support the skill's status command.
+      A real-provider test environment is still needed before making a
+      provider-level claim.
+    source: >-
+      server/aster-checkpoint-ledger.mjs:28;
+      server/cedar-checkpoint-recovery.mjs:6;
+      server/lantern-persistence.mjs:21
+    updated_at: "2026-12-04"
+  - id: local-cli-lifecycle-is-part-of-verification
+    status: supported
+    claim: >-
+      This local Windows harness counts a simulation run as passed only after
+      its exact owned CLI process tree closes and its loopback port refuses
+      new TCP connections. Application caller success alone is insufficient.
+    reason: >-
+      A restricted execution token denied taskkill for WindowsApps Postman.
+      The earlier harness ignored that exit code and wrote a successful
+      functional receipt while remaining alive on inherited pipes. The revised
+      harness reports bounded FAIL on cleanup errors and records raw termination
+      output, the child close event and an ECONNREFUSED port check.
+    verification: >-
+      On 2026-12-04, reproduced the permission failure in
+      cedar-recovery-simulation-1796371118381: two functional cases passed but
+      cleanup failed with taskkill exit 1 and no child close event. With the
+      normal approved execution permission, the final revised standalone run
+      cedar-recovery-simulation-1796371270603 passed both functional cases,
+      observed 15 request events, stopped only its own process tree and verified
+      its local port was released. No application timeout was increased, no
+      provider was contacted and no real Redis execution was established.
+    source: >-
+      tools/dev-tests/cedar-recovery-simulation.mjs;
+      tools/dev-tests/cedar-recovery-simulation-1796371118381/report.json;
+      tools/dev-tests/cedar-recovery-simulation-1796371270603/report.json
+    updated_at: "2026-12-04"
+fingerprints:
+  - id: cedar-local-20261204
+    date: "2026-12-04"
+    commit: >-
+      Original baseline 07f58cc437c163a6c6adc41b4aff78d1d51fdb78;
+      Cedar sources are an uncommitted isolated work copy.
+    cli: "Postman CLI 1.74.0; Node.js v24.18.0"

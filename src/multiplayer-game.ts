@@ -1,6 +1,6 @@
 import './multiplayer.css';
 import {writeAsterRecovery,readAsterRecovery,mountAsterRecovery} from './aster-recovery';
-import {mountExpeditionPerformance} from './expedition-performance-ui';
+import {mountCedarPerformance as mountExpeditionPerformance} from './cedar-lazy-tools';
 import {mountExpeditionHud} from './expedition-hud-ui';
 import {ExpeditionResolution} from './expedition-performance';
 import {networkFeel,NETWORK_FEELS,NETWORK_FEEL_KEY} from './expedition-network';
@@ -9,7 +9,7 @@ import {mountVoyagerComfort} from './voyager-comfort';
 import './harbor-accessibility.css';
 import {installHarborMobile} from './harbor-mobile';
 import {mountHarborQuickRoom} from './harbor-quick-room';
-import {mountResultCard} from './voyager-photo';
+import {mountCedarResultCard as mountResultCard} from './cedar-lazy-tools';
 import {multiplayerResultCardData} from './voyager-result-data';
 import {acquireAtlasPageLease} from './atlas-storage-lease';
 import { MultiplayerClient } from './multiplayer-client';

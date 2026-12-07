@@ -5,6 +5,11 @@ import {FreeCar,streetContact} from './summit-city-physics.mjs';
 import {realCityWorld} from './summit-city-race-service.mjs';
 import {createConvoy} from './frontier-convoy-service.mjs';
 import {CtfRoadDriver} from '../shared/orbit-ctf-driver.mjs';
+import {readFileSync} from 'node:fs';
+import {prepareOrbitMessage} from './orbit-broadcast.mjs';
+import {CedarTransportMetrics,CedarDelayWindow} from './cedar-network-metrics.mjs';
+import {createCedarAsterReplay,CEDAR_ASTER_REPLAY_VERSION,CEDAR_ASTER_REPLAY_MAX_CHARS} from '../shared/cedar-aster-replay.ts';
+const CEDAR_STATE_VERSION='cedar-aster-state-v1',cityStamp=JSON.parse(readFileSync(new URL('../shared/nexus-coop-city.json',import.meta.url),'utf8')).stamp;
 const id=n=>randomBytes(n).toString('hex'),idle=()=>({steer:0,throttle:false,brake:false,active:false}),angle=h=>Math.atan2(Math.sin(h),Math.cos(h));
 const exact=(m,s)=>Object.keys(m).sort().join(',')===s.split(',').sort().join(','),num=(x,a,b)=>typeof x==='number'&&Number.isFinite(x)&&x>=a&&x<=b;
 const pose=c=>({x:c.x,z:c.z,y:c.y,h:angle(c.h),vx:c.vx,vz:c.vz,w:c.w,vy:c.vy,steer:c.steer,pitch:c.pitch,roll:c.roll});
@@ -22,12 +27,16 @@ export function asterGamesCourse(roads){
  return{path,gates,station:8,length:360};
 }
 export class AsterGamesService{
- constructor(o={}){this.now=o.now??Date.now;this.worldFactory=o.worldFactory??realCityWorld;this.worldRef=null;this.rooms=new Map();this.clients=new Set();this.maxRooms=o.maxRooms??2;this.maxClients=o.maxClients??24;this.closed=false;}
+ constructor(o={}){this.now=o.now??Date.now;this.worldFactory=o.worldFactory??realCityWorld;this.worldRef=null;this.rooms=new Map();this.clients=new Set();this.maxRooms=o.maxRooms??2;this.maxClients=o.maxClients??24;this.closed=false;this.cedarTransport=new CedarTransportMetrics();this.cedarAckDelay=new CedarDelayWindow();}
  world(){return this.worldRef??=this.worldFactory();}
- send(c,m){try{if(c.ws.readyState===1&&c.ws.bufferedAmount<262144)c.ws.send(JSON.stringify(m));else if(c.ws.bufferedAmount>=262144)c.ws.close(1013,'連線過慢');}catch{c.ws.terminate?.();}}
- accept(ws){if(this.closed||this.clients.size>=this.maxClients){ws.close(1013,'合作服務已滿');return null;}const c={ws,room:null,player:null,alive:true,window:this.now(),count:0};this.clients.add(c);this.send(c,{type:'hello',v:V,replayVersion:ASTER_GAMES_REPLAY_VERSION});ws.on('pong',()=>c.alive=true);ws.on('message',bytes=>{if(this.closed||!this.clients.has(c))return;const now=this.now();if(now-c.window>=1000){c.window=now;c.count=0;}if(++c.count>90||bytes.length>4096){ws.close(1008,'合作訊息超限');return;}try{const m=JSON.parse(String(bytes));if(!m||typeof m!=='object'||Array.isArray(m)||typeof m.type!=='string')throw Error('訊息格式無效');this.receive(c,m,now);}catch(e){this.send(c,{type:'error',message:String(e.message).slice(0,120)});}});ws.on('close',()=>this.drop(c));ws.on('error',()=>this.drop(c));return c;}
+ send(c,m,prepared){try{if(c.ws.readyState!==1)return false;const wire=prepared??prepareOrbitMessage(m);if(c.ws.bufferedAmount+wire.bytes>262144){c.ws.close(1013,'連線過慢');return false;}c.ws.send(wire.raw);return true;}catch{c.ws.terminate?.();return false;}}
+ accept(ws){if(this.closed||this.clients.size>=this.maxClients){ws.close(1013,'合作服務已滿');return null;}const c={ws,room:null,player:null,alive:true,window:this.now(),count:0};this.clients.add(c);this.send(c,{type:'hello',v:V,replayVersion:ASTER_GAMES_REPLAY_VERSION,cedarReplayVersion:CEDAR_ASTER_REPLAY_VERSION,cedarStateVersion:CEDAR_STATE_VERSION});ws.on('pong',()=>c.alive=true);ws.on('message',bytes=>{if(this.closed||!this.clients.has(c))return;const now=this.now();if(now-c.window>=1000){c.window=now;c.count=0;}if(++c.count>90||bytes.length>4096){ws.close(1008,'合作訊息超限');return;}try{const m=JSON.parse(String(bytes));if(!m||typeof m!=='object'||Array.isArray(m)||typeof m.type!=='string')throw Error('訊息格式無效');this.receive(c,m,now);}catch(e){this.send(c,{type:'error',message:String(e.message).slice(0,120)});}});ws.on('close',()=>this.drop(c));ws.on('error',()=>this.drop(c));return c;}
  gate(c,m,fields){const r=c.room,p=c.player;if(!r||!p||p.client!==c||!exact(m,'type,v,code,runId,revision,epoch'+(fields?','+fields:''))||m.v!==V||m.code!==r.code||m.runId!==r.runId||m.revision!==r.revision||m.epoch!==p.epoch)throw Error('房間、角色或操控版本已更新');return[r,p];}
  receive(c,m,now=this.now()){
+  if(m.type==='sync'){
+   const r=c.room,p=c.player;if(!r||!p||p.client!==c||!exact(m,'type,v,code,runId,revision,epoch')||m.v!==V||m.code!==r.code||typeof m.runId!=='string'||!/^[a-f0-9]{24}$/.test(m.runId)||!Number.isSafeInteger(m.revision)||m.revision<0||m.revision>r.revision||!Number.isSafeInteger(m.epoch)||m.epoch<0||m.epoch>p.epoch)throw Error('合作同步要求無效');
+   if(now-(c.cedarSyncAt??-Infinity)<250)return;c.cedarSyncAt=now;c.cedarStateEnabled=true;this.send(c,{type:'room',room:this.snapshot(r,now)});return;
+  }
   if(['create','join','resume'].includes(m.type)){
    if(c.room||m.v!==V)throw Error('請先離房或更新合作服務版本');let r,p;
    if(m.type==='resume'){
@@ -50,7 +59,7 @@ export class AsterGamesService{
   }
   if(m.type==='input'){
    const[r,p]=this.gate(c,m,'seq,role,input');const role=this.role(r,p),input=parseAsterGameInput(m.input,role);if(m.role!==role||!Number.isSafeInteger(m.seq)||m.seq<=p.seq||m.seq>p.seq+120||m.seq>1e9||!input)throw Error('輸入序號或角色權限無效');
-   if(!['running'].includes(r.phase)&&!asterGameNeutral(input))throw Error('請放開全部操控，再確認角色');if(!p.confirmed&&r.phase==='running'&&!asterGameNeutral(input))throw Error('請先確認恢復操控');p.seq=p.ack=m.seq;p.input=input;p.lastInputAt=now;p.neutral=asterGameNeutral(input);r.updatedAt=now;return;
+   if(!['running'].includes(r.phase)&&!asterGameNeutral(input))throw Error('請放開全部操控，再確認角色');if(!p.confirmed&&r.phase==='running'&&!asterGameNeutral(input))throw Error('請先確認恢復操控');p.seq=p.ack=m.seq;p.cedarAckAt=now;p.input=input;p.lastInputAt=now;p.neutral=asterGameNeutral(input);r.updatedAt=now;return;
   }
   if(m.type==='ready'||m.type==='confirm'){
    const[r,p]=this.gate(c,m,m.type==='ready'?'ready':'');if(!p.neutral||now-p.lastInputAt>800)throw Error('請放開方向、油門和煞車後再確認');
@@ -66,8 +75,11 @@ export class AsterGamesService{
   if(m.type==='again'){
    const[r,p]=this.gate(c,m,'');if(p.id!==r.hostId||r.phase!=='finished'||![...r.players.values()].every(q=>q.client))throw Error('請由房主在全員在線的結果房再開');r.runId=id(12);r.revision++;r.phase='lobby';r.reason='';r.leg=0;r.winner=null;r.safety=100;r.startAt=r.endsAt=r.recordStart=r.recordEnd=null;r.events=[];r.eventTruncated=false;r.frames=[];r.replayRaw=null;for(const q of r.players.values()){q.ready=q.confirmed=q.neutral=false;q.epoch++;q.seq=q.ack=0;q.input=idle();q.lastInputAt=-Infinity;}this.place(r);this.broadcast(r,now);return;
   }
-  if(m.type==='replay'){
-   const[r]=this.gate(c,m,'offset');if(r.phase!=='finished'||!Number.isSafeInteger(m.offset)||m.offset<0||m.offset%16000)throw Error('本場結束後才可下載記錄');r.replayRaw??=JSON.stringify({v:ASTER_GAMES_REPLAY_VERSION,mode:r.mode,reason:r.reason,duration:Math.max(0,Math.ceil(r.recordEnd-r.recordStart)),truncated:!!r.eventTruncated,slots:[...r.players.values()].map(p=>p.slot).sort(),frames:r.frames,events:r.events});if(r.replayRaw.length>2200000||m.offset>=r.replayRaw.length)throw Error('記錄已過期或超限');this.send(c,{type:'replay-part',v:ASTER_GAMES_REPLAY_VERSION,runId:r.runId,offset:m.offset,total:r.replayRaw.length,data:r.replayRaw.slice(m.offset,m.offset+16000)});return;
+  if(m.type==='replay'||m.type==='replay-envelope'){
+   const[r]=this.gate(c,m,'offset');if(r.phase!=='finished'||!Number.isSafeInteger(m.offset)||m.offset<0||m.offset%16000)throw Error('本場結束後才可下載記錄');
+   r.replayRaw??=JSON.stringify({v:ASTER_GAMES_REPLAY_VERSION,mode:r.mode,reason:r.reason,duration:Math.max(0,Math.ceil(r.recordEnd-r.recordStart)),truncated:!!r.eventTruncated,slots:[...r.players.values()].map(p=>p.slot).sort(),frames:r.frames,events:r.events});
+   const envelope=m.type==='replay-envelope';if(envelope&&r.cedarReplayCache?.runId!==r.runId)r.cedarReplayCache={runId:r.runId,raw:JSON.stringify(createCedarAsterReplay(JSON.parse(r.replayRaw),r.course,cityStamp))};
+   const raw=envelope?r.cedarReplayCache.raw:r.replayRaw,max=envelope?CEDAR_ASTER_REPLAY_MAX_CHARS:2200000;if(raw.length>max||m.offset>=raw.length)throw Error('記錄已過期或超限');this.send(c,{type:envelope?'cedar-replay-part':'replay-part',v:envelope?CEDAR_ASTER_REPLAY_VERSION:ASTER_GAMES_REPLAY_VERSION,runId:r.runId,offset:m.offset,total:raw.length,data:raw.slice(m.offset,m.offset+16000)});return;
   }
   throw Error('不支援的合作指令');
  }
@@ -82,7 +94,14 @@ export class AsterGamesService{
  }
  event(r,at,kind,slot=-1,value=0){if(r.recordStart===null)return;if(r.events.length>=(kind==='finish'?1000:999)){r.eventTruncated=true;return;}r.events.push({t:Math.max(0,Math.round(at-r.recordStart)),kind,slot,value});}
  snapshot(r,now=this.now()){return{v:V,code:r.code,runId:r.runId,hostId:r.hostId,mode:r.mode,phase:r.phase,reason:r.reason,revision:r.revision,serverTime:now,startAt:r.startAt,endsAt:r.endsAt,leg:r.leg,winner:r.winner,players:[...r.players.values()].sort((a,b)=>a.slot-b.slot).map(p=>({id:p.id,slot:p.slot,name:p.name,connected:!!p.client,ready:p.ready,confirmed:p.confirmed,neutral:p.neutral,role:this.role(r,p),team:r.mode==='dual'?Math.floor(p.slot/2):p.slot,epoch:p.epoch,ack:p.ack,expiresAt:p.disconnectedAt===null?null:p.disconnectedAt+ASTER_GAMES_GRACE_MS})),actors:r.actors.map(a=>({id:a.id,team:a.team,pose:pose(a.car),next:a.next,arrived:a.arrived,splits:[...a.splits]})),course:r.course,escort:r.mode==='escort'?{safety:r.safety,nearby:r.nearby,recovering:this.now()<(r.actors.find(a=>a.id==='target')?.driver?.reverseUntil??0)}:null,events:r.events.slice(-16)};}
- broadcast(r,now=this.now()){r.lastBroadcast=now;const m={type:'room',room:this.snapshot(r,now)};for(const p of r.players.values())if(p.client)this.send(p.client,m);}
+ broadcast(r,now=this.now()){
+  r.lastBroadcast=now;this.cedarTransport.sweep(this.rooms);const snapshot=this.snapshot(r,now),key=[r.runId,r.revision,r.phase,...snapshot.players.flatMap(p=>[p.id,p.epoch,p.role])].join(':'),fullRequired=r.cedarFullKey!==key;r.cedarFullKey=key;
+  const groups={full:[],state:[]};for(const p of r.players.values())if(p.client)groups[p.client.cedarStateEnabled&&!fullRequired?'state':'full'].push(p.client);
+  const payloads=[];let serializations=0,cpuMs=0;
+  for(const [kind,clients]of Object.entries(groups)){if(!clients.length)continue;const room=kind==='full'?snapshot:(({course,v,...dynamic})=>dynamic)(snapshot),message=kind==='full'?{type:'room',room}:{type:'state',v:CEDAR_STATE_VERSION,room},began=performance.now(),prepared=prepareOrbitMessage(message);cpuMs+=performance.now()-began;serializations++;let recipients=0;for(const c of clients)if(this.send(c,message,prepared)){recipients++;const p=c.player,ackKey=p?r.runId+':'+p.epoch+':'+p.ack:'';if(p&&p.ack>0&&p.cedarSentAck!==ackKey){this.cedarAckDelay.sample(Math.max(0,now-p.cedarAckAt));p.cedarSentAck=ackKey;}}payloads.push({kind,bytes:prepared.bytes,recipients});}
+  this.cedarTransport.record(r.code,{at:now,payloads,cpuMs,serializations});
+ }
+ cedarMetrics(){this.cedarTransport.sweep(this.rooms);return{transport:this.cedarTransport.snapshot(),ackAcceptedToSent:this.cedarAckDelay.snapshot(),ackScope:'server accept-to-broadcast only; not network RTT'};}
  record(r,at,force=false){if(r.recordStart===null||!force&&at-r.lastFrame<200||r.frames.length>=2000)return;r.lastFrame=at;r.frames.push({t:Math.max(0,Math.round(at-r.recordStart)),actors:r.actors.map(a=>({id:a.id,pose:recordPose(a.car),next:a.next})),safety:r.mode==='escort'?Math.round(r.safety*1000)/1000:null});}
  pause(r,at){if(!['countdown','running','handoff'].includes(r.phase))return;if(r.phase==='running')r.segmentElapsed=at-r.segmentStart;r.pendingPhase='running';r.phase='paused';r.pauseUntil=at+ASTER_GAMES_GRACE_MS;r.revision++;for(const p of r.players.values()){p.confirmed=p.neutral=false;p.input=idle();}this.event(r,at,'pause');}
  finish(r,reason,at){if(r.phase==='finished')return;r.phase='finished';r.reason=reason;r.recordStart??=at;r.recordEnd=at;r.startAt??=at;r.endsAt??=at;for(const a of r.actors)brake(a.car);if(r.mode==='dual'&&reason==='complete'){const sorted=[...r.actors].sort((a,b)=>a.splits.reduce((s,n)=>s+n,0)-b.splits.reduce((s,n)=>s+n,0));r.winner=sorted.length===1||Math.abs(sorted[0].splits.reduce((s,n)=>s+n,0)-sorted[1].splits.reduce((s,n)=>s+n,0))>.5?sorted[0].team:null;}this.event(r,at,'finish',-1,['complete','timeout','disconnected','safety','aborted','simulation'].indexOf(reason));this.record(r,at,true);this.broadcast(r,at);}

@@ -1,0 +1,36 @@
+openapi: 3.0.3
+info:
+  title: Cedar loopback Redis REST EVAL dependency
+  version: 1.0.0
+  description: >-
+    Caller-derived local test contract for the application's two EVAL scripts.
+    It is not a provider specification and does not validate Redis Lua.
+servers:
+  - url: http://127.0.0.1:4518
+paths:
+  /:
+    post:
+      operationId: evaluateApplicationScript
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              minItems: 4
+              items: {}
+      responses:
+        '200':
+          description: Redis REST result envelope
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  result: {}
+              example:
+                result: [ok, 1, 30000, prepared]
+        '501':
+          description: Call outside this fixture's modeled application scripts
+        '503':
+          description: Controlled HTML or renewal transport failure

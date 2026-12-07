@@ -9,6 +9,9 @@ import { defaultEvolution } from '../shared/multiplayer-evolution.ts';
 import { MULTIPLAYER_TRACKS } from '../shared/multiplayer-tracks.ts';
 import { SeriesCheckpointSigner, seatHash, MAX_CHECKPOINT_BYTES } from './series-checkpoint.mjs';
 import {checkpointFlow,dispatchCheckpointMessage,checkpointRoomCount,reserveCheckpointRoom} from './aster-checkpoint-ledger.mjs';
+import {bindCedarRoom,cedarRoomAllowed,consumeCedarRoom} from './cedar-checkpoint-recovery.mjs';
+import {runCedarFairSlice} from './cedar-fair-scheduler.mjs';
+import {CedarTransportMetrics,CedarDelayWindow} from './cedar-network-metrics.mjs';
 import { horizonReceive, defaultHorizon, horizonRequired, detachViewer, prepareGrid, gridCar, safeGrid, resetHorizonPlayer, updateBlock, contactProtection, eliminationStep } from './horizon-service.mjs';
 import { horizonCollisionEligible } from '../shared/multiplayer-horizon.ts';
 import { observeReplay, receiveReplay } from './nexus-replay-service.mjs';
@@ -97,6 +100,7 @@ export class RoomService {
     this.finishGraceMs = options.finishGraceMs ?? 60_000;
     this.checkpoints = new SeriesCheckpointSigner(options.seriesResumeSecret,{ledger:options.checkpointLedger});this.seriesRestores=new Map();
     this.meridianCheckpoints = options.checkpoints ?? new MeridianCheckpoints({key:options.meridianCheckpointKey,now:this.now});
+    this.cedarTransport=new CedarTransportMetrics();this.cedarInputDelay=new CedarDelayWindow();this.cedarAckDelay=new CedarDelayWindow();this.cedarDebt=new CedarDelayWindow();this.cedarCursor=0;this.cedarMonotonic=options.cedarMonotonic??(()=>performance.now());this.cedarCatchupBudgetMs=options.cedarCatchupBudgetMs??6;this.cedarLastSlice=null;
     this.closed = false;
   }
 
@@ -168,6 +172,7 @@ export class RoomService {
     client.tokens--;
     if (!isObject(message) || typeof message.type !== 'string') { this.fail(client, 'BAD_MESSAGE', message); return; }
     if (message.requestId !== undefined && (typeof message.requestId !== 'string' || message.requestId.length > 80)) { this.fail(client, 'BAD_MESSAGE'); return; }
+    if(!cedarRoomAllowed(this,client.room??this.rooms.get(message.code??message.roomCode),['start','cup-start'].includes(message.type),message.type==='checkpoint-export'||message.type==='checkpoint-series')){this.send(client,{type:'error',code:'CHECKPOINT_LEASE_LOST',message:'站間租約未確認；已停止舊房操作。'});return;}
     if (message.type === 'ping') {
       if (typeof message.sentAt !== 'number' || !Number.isFinite(message.sentAt)) return this.fail(client, 'BAD_MESSAGE', message);
       this.send(client, { type: 'pong', sentAt: message.sentAt, serverTime: now, capabilities: { horizon: true } }); return;
@@ -177,7 +182,7 @@ export class RoomService {
     checkpointWork=meridianCupReceive(this,client,message,now);if(checkpointWork)return checkpointWork;
     checkpointWork=meridianChampionshipCheckpoints(this,client,message,now);if(checkpointWork)return checkpointWork;
     if (meridianReceive(this, client, message, now)) return;
-    if (cupReceive(this, client, message, now)) return;
+    const cupWork=cupReceive(this, client, message, now);if(cupWork)return cupWork;
     if (receiveReplay(this, client, message, now)) return;
     if (expeditionReceive(this, client, message, now)) return;
     if (odysseyReceive(this, client, message, now)) return;
@@ -365,6 +370,7 @@ export class RoomService {
         if (room.evolution.mode === 'teams' && (!room.series || room.players.size !== 4 || ['red', 'blue'].some(team => [...room.players.values()].filter(p => room.evolution.teams[p.id] === team).length !== 2)
           || room.series.locked && room.series.entrants.some(e => !room.players.has(e.playerId)))) return this.fail(client, 'TEAM_NOT_READY', message);
         if (room.players.size < 2 || [...room.players.values()].some((p) => !p.connected || !p.loaded || !p.ready)) return this.fail(client, 'NOT_READY', message);
+        {const pending=consumeCedarRoom(room,()=>this.receive(client,message));if(pending)return pending;}
         if (room.series && !room.series.locked) {
           room.series.locked = true; room.series.revision++;
           room.series.entrants = [...room.players.values()].map(p => ({ playerId: p.id, name: p.name, color: p.color, ...(room.evolution.mode === 'teams' ? { team: room.evolution.teams[p.id] } : {}) }));
@@ -475,12 +481,14 @@ export class RoomService {
     const seats = series.entrants.map(e => room.players.get(e.playerId)).filter(p => p && p.token && !p.expired);
     if (seats.length < 2 || room.evolution.mode === 'teams' && seats.length !== 4) return this.fail(client, 'INVALID_CHECKPOINT', message);
     try {
+      yield room.cedarRecovery?.pauseForPublication();
       const checkpoint = yield this.checkpoints.sign({ series, previous:room.seriesCheckpointLineage,evolution: room.evolution, roomRules: room.roomRules, trackId: room.trackId,
         horizon: room.horizon,
         matchId: room.matchId, laps: room.laps, originalHostId: series.originalHostId,
         seats: seats.map(p => ({ playerId: p.id, slot: p.slot, horizon: !!p.supportsHorizon, tokenHash: p.seriesSeatId === series.id && p.seriesSeatHash ? p.seriesSeatHash : seatHash(p.token) })) }, now);
       room.seriesCheckpointLineage={lineage:checkpoint.lineage,generation:checkpoint.generation};
       if(this.closed||client.room!==room||room.series!==series||room.phase!=='results')return this.fail(client,'INVALID_CHECKPOINT',message);
+      bindCedarRoom(this,room,this.checkpoints.recoveryLease(checkpoint));
       this.send(client, { type: 'series-checkpoint', token:checkpoint.token,expiresAt:checkpoint.expiresAt,persistent:checkpoint.persistent });
     } catch { this.fail(client, 'INVALID_CHECKPOINT', message); }
   }
@@ -501,14 +509,16 @@ export class RoomService {
     try{
     const validate=existing=>{
       if(this.closed||!this.clients.has(client)||client.room)throw Error('恢復期間連線已變更');
+      if(existing&&!cedarRoomAllowed(this,existing))throw Error('站間原房租約已失效');
       if(!existing)return;const host=existing.players.get(existing.hostId),at=this.now();
       if(!this.rooms.has(existing.code)||existing.phase!=='lobby'||existing.matchId!==null||existing.series?.id!==data.series.id||existing.series.roundIndex!==nextIndex||existing.hostId!==data.originalHostId||!host||host.connected||host.expired||host.disconnectedAt===null||at-host.disconnectedAt>=this.disconnectMs)throw Error('站間原房已繼續或原席已失效');
     };
     lease=reserveCheckpointRoom(this,'series:'+restoreKey,this.seriesRestores.get(restoreKey),validate);
-    yield this.checkpoints.claim(data);
+    const recovery=yield this.checkpoints.claim(data);
     const existing=this.seriesRestores.get(restoreKey);
     lease.check(existing);
     if(existing){
+      bindCedarRoom(this,existing,recovery);if(recovery)yield recovery.mount();
       const host=existing.players.get(existing.hostId);
       // This bearer ticket is an idempotent station restore, never a way to
       // bypass a live-race seat deadline or jump back after the next round.
@@ -538,7 +548,9 @@ export class RoomService {
     }
     prepareGrid(room);
     for (const p of room.players.values()) this.resetPlayer(room, p, now);
-    this.rooms.set(code, room);this.seriesRestores.set(restoreKey,room);lease.mounted(room); this.welcome(client, request, now); this.broadcast(room, 'room', now);
+    this.rooms.set(code, room);this.seriesRestores.set(restoreKey,room);bindCedarRoom(this,room,recovery);lease.mounted(room);if(recovery)yield recovery.mount();
+    if(this.closed||!this.clients.has(client)||client.room!==room||!cedarRoomAllowed(this,room))throw Error('恢復期間租約或連線已變更');
+    this.welcome(client, request, this.now()); this.broadcast(room, 'room', this.now());
     }catch(error){return this.fail(client,error?.code==='CHECKPOINT_CAPACITY'?'SERVER_FULL':'INVALID_CHECKPOINT',request);}finally{lease?.release();}
   }
 
@@ -825,6 +837,7 @@ export class RoomService {
       voyagerAfter(room,player,at);
       atlasImpact(room,player,impact,at);
       if(impact>.5)summitEvent(room,at,'wall',[player.id],`護牆接觸強度 ${impact.toFixed(1)}；未判肇責`);
+      if(player.receivedSeq>=0&&player.ackSeq!==player.receivedSeq){const appliedAt=this.now();this.cedarInputDelay.sample(Math.max(0,appliedAt-player.lastInputAt));player.cedarAckReceivedAt=player.lastInputAt;}
       player.ackSeq = player.receivedSeq;
     }
     // Every car first advances against the same step. Resolve contacts once for the room,
@@ -872,7 +885,9 @@ export class RoomService {
 
   tick(at = this.now()) {
     if (this.closed || !Number.isFinite(at)) return;
+    const jobs=[],broadcastRooms=[];
     for (const room of [...this.rooms.values()]) {
+      if(!cedarRoomAllowed(this,room))continue;
       const harborPaused=harborNetworkTick(this,room,at);
       this.expireDisconnected(room, at);
       if ((room.emptySince !== null && at - room.emptySince >= this.emptyRoomMs) || (['lobby', 'results'].includes(room.phase) && at - room.updatedAt >= this.idleRoomMs)) { this.destroyRoom(room); continue; }
@@ -886,15 +901,15 @@ export class RoomService {
             for (const p of room.players.values()) this.markDnf(p, 'server-stall');
             this.maybeFinish(room, at);
           }
-        } else {
-          let steps = 0;
-          while (room.phase === 'racing' && room.simAt + TICK_MS <= at + 1e-6 && steps++ < 300) {
-            room.simAt += TICK_MS; this.simulate(room, room.simAt);
-            if (this.maybeFinish(room, room.simAt)) break;
-          }
-          this.maybeFinish(room, at);
-        }
+        } else jobs.push({key:room.code,due:()=>room.phase==='racing'&&room.simAt+TICK_MS<=at+1e-6,step:()=>{room.simAt+=TICK_MS;this.simulate(room,room.simAt);this.maybeFinish(room,room.simAt);},debtMs:()=>room.phase==='racing'?Math.max(0,at-room.simAt):0});
       }
+      broadcastRooms.push(room);
+    }
+    const slice=runCedarFairSlice(jobs,{cursor:this.cedarCursor,maxSteps:300,maxMilliseconds:jobs.length>1?this.cedarCatchupBudgetMs:Infinity,now:this.cedarMonotonic});this.cedarCursor=slice.cursor;this.cedarLastSlice=slice;for(const row of slice.perRoom)this.cedarDebt.sample(row.debtMs);
+    for(const room of broadcastRooms){
+      if(this.rooms.get(room.code)!==room||!cedarRoomAllowed(this,room))continue;
+      // Never adjudicate a wall-clock finish ahead of simulation still owed to a room.
+      if(room.phase==='racing'&&room.simAt+TICK_MS>at+1e-6)this.maybeFinish(room,at);
       if (at - room.lastSnapshotAt >= SNAPSHOT_MS - 1e-6) { room.lastSnapshotAt = at; this.broadcast(room, 'snapshot', at); }
     }
   }
@@ -975,10 +990,12 @@ export class RoomService {
   }
 
   broadcast(room, type, now = this.now()) {
-    const message={type,room:this.snapshot(room,now)},prepared=prepareOrbitMessage(message);
-    for (const player of room.players.values()) if (player.connected) this.send(player.client,message,prepared);
-    for (const viewer of room.spectators.values()) this.send(viewer.client,message,prepared);
+    const message={type,room:this.snapshot(room,now)},began=performance.now(),prepared=prepareOrbitMessage(message),cpuMs=performance.now()-began;let recipients=0;
+    const sentAt=this.now();for (const player of room.players.values()) if (player.connected&&this.send(player.client,message,prepared)){recipients++;const ackKey=room.matchId+':'+player.ackSeq;if(player.ackSeq>=0&&player.cedarSentAck!==ackKey){this.cedarAckDelay.sample(Math.max(0,sentAt-player.cedarAckReceivedAt));player.cedarSentAck=ackKey;}}
+    for (const viewer of room.spectators.values()) if(this.send(viewer.client,message,prepared))recipients++;
+    this.cedarTransport.sweep(this.rooms);this.cedarTransport.record(room.code,{at:sentAt,payloads:[{kind:type,bytes:prepared.bytes,recipients}],cpuMs,serializations:1});
   }
+  cedarMetrics(){this.cedarTransport.sweep(this.rooms);const slice=this.cedarLastSlice;return{transport:this.cedarTransport.snapshot(),inputReceivedToApplied:this.cedarInputDelay.snapshot(),ackReceivedToSent:this.cedarAckDelay.snapshot(),ackScope:'server receive/apply/broadcast only; excludes network RTT',simulationDebt:this.cedarDebt.snapshot(),lastSlice:slice?{steps:slice.steps,elapsedMs:slice.elapsedMs,budgetExhausted:slice.budgetExhausted,wallBudgetExhausted:slice.wallBudgetExhausted,overrunMs:slice.overrunMs,largestStepMs:slice.largestStepMs,rooms:slice.perRoom.map(({steps,debtMs})=>({steps,debtMs}))}:null};}
 
   heartbeat() {
     for (const client of this.clients) {
@@ -999,6 +1016,7 @@ export class RoomService {
 
   close() {
     this.closed = true;
+    for(const room of this.rooms.values())checkpointForget(this,room);
     for (const client of this.clients) client.ws.close(1001, 'Server shutting down');
     this.clients.clear(); this.rooms.clear();
   }

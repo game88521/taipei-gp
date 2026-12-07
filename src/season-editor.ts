@@ -7,8 +7,8 @@ export function validateCustomCalendar(ids: readonly string[]): string | null {
   if (ids.some(id => !CIRCUITS.some(c => c.id === id))) return '賽曆包含無法使用的賽道。';
   return null;
 }
-export function mountSeasonEditor(host: HTMLElement) {
-  const box = document.createElement('details'); box.className = 'feature-card'; box.id = 'season-calendar-editor';
+export function mountSeasonEditor(host: HTMLElement, shell?:HTMLDetailsElement) {
+  const box = shell??document.createElement('details'); box.replaceChildren();box.className = 'feature-card'; box.id = 'season-calendar-editor';
   const title = document.createElement('summary'); title.textContent = '自訂賽季地圖與順序';
   const label = document.createElement('label'), enabled = document.createElement('input'); enabled.type = 'checkbox'; enabled.id = 'season-custom-enabled';
   label.append(enabled, ' 使用自訂賽曆');

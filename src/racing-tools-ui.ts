@@ -15,22 +15,7 @@ function table(headings: string[], rows: string[][]) {
   for (const row of rows) { const tr = element('tr'); for (const value of row) tr.append(element('td', value)); t.append(tr); }
   wrap.append(t); return wrap;
 }
-function graph(current: CoachTrace | null, reference: CoachTrace | null, length: number) {
-  const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', '0 0 600 210'); svg.setAttribute('role', 'img');
-  svg.setAttribute('aria-label', '同距離速度比較：藍色為比較圈，橘色為參考圈；下方紅點為比較圈煞車，紫點為參考圈煞車。');
-  svg.style.cssText = 'width:100%;max-width:800px;display:block;background:#101826;border-radius:8px';
-  for (const [trace, color, brakeColor, brakeY] of [[current, '#61c7ff', '#ff6666', 184], [reference, '#ffbb66', '#d9a2ff', 198]] as const) {
-    if (!trace || !trace.points.length) continue;
-    const line = document.createElementNS(ns, 'polyline'); line.setAttribute('fill', 'none'); line.setAttribute('stroke', color); line.setAttribute('stroke-width', '2');
-    const stride = Math.max(1, Math.ceil(trace.points.length / 500));
-    const points = trace.points.filter((_, i) => i % stride === 0 || i === trace.points.length - 1);
-    line.setAttribute('points', points.map(p => `${Math.min(590, 10 + p.s / length * 580)},${170 - Math.min(160, p.v * 3.6 / 360 * 160)}`).join(' ')); svg.append(line);
-    const brakes = document.createElementNS(ns, 'path'); brakes.setAttribute('stroke', brakeColor); brakes.setAttribute('stroke-width', '3');
-    brakes.setAttribute('d', points.filter(p => p.brake).map(p => `M${Math.min(590, 10 + p.s / length * 580)} ${brakeY}h2`).join(' ')); svg.append(brakes);
-  }
-  return svg;
-}
+
 export interface RacingToolsOptions {
   raceHost: HTMLElement; ttHost: HTMLElement; trackLength: number; trackKey: string; rules: () => string;
   practiceAdvice?(config:PracticeConfig,metadata:{rules:string;trackKey:string;reference:CoachReference;from:number;to:number;loss:number}):void;
@@ -49,6 +34,10 @@ export class RacingToolsUi {
   private lastRaceRender = -1;
   private lastTtRender = -1;
   private adviceGeneration = 0;
+  private graph:typeof import('./cedar-coach-graph')|null=null;
+  private graphLoad:Promise<void>|null=null;
+  private loadGraph(){if(this.graphLoad||this.graph||!this.ttPanel.open)return;this.graphLoad=import('./cedar-coach-graph').then(module=>{this.graph=module;}).catch(()=>{}).finally(()=>{this.graphLoad=null;if(this.ttPanel.open&&this.graph)this.renderTt();});}
+
   constructor(private options: RacingToolsOptions) {
     this.race = new RaceAnalysis(options.trackLength); this.coach = new TtCoach(options.trackLength);
     this.racePanel.id = 'gp-race-analysis'; this.racePanel.className = 'feature-card';
@@ -106,7 +95,7 @@ export class RacingToolsUi {
         : `目前 PB ${seconds(this.coach.historicalPb)}；舊紀錄沒有煞車遙測。需在本分頁完成新的有效 PB，或改選上個有效圈。`
       : '尚無可比較的上個有效圈；先完整跑完一圈。'));
     if (!focus) this.ttBody.append(element('p', '目前圈尚無採樣，可選「上個有效圈」檢視已完成記錄。'));
-    if (focus || reference) this.ttBody.append(graph(focus, reference, this.options.trackLength));
+    if (focus || reference) {if(this.graph)this.ttBody.append(this.graph.graph(focus,reference,this.options.trackLength));else{const retry=element('button','載入速度圖');retry.type='button';retry.onclick=()=>this.loadGraph();this.ttBody.append(retry);this.loadGraph();}}
     if (focus && reference) {
       const advice = element('section'); advice.id = 'expedition-coach-advice'; advice.append(element('h3', '優先改善的三個路段'));
       const tips = coachAdvice(focus, reference, this.options.trackLength);

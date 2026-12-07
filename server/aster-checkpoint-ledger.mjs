@@ -1,3 +1,4 @@
+import {CedarCheckpointRecovery,bindCedarRoom} from './cedar-checkpoint-recovery.mjs';
 export const ASTER_CHECKPOINT_VERSION='aster-checkpoint-v1';
 export const checkpointFlow=iterator=>{const step=(method,value)=>{const next=iterator[method](value);if(next.done)return next.value;return next.value&&typeof next.value.then==='function'?next.value.then(v=>step('next',v),e=>step('throw',e)):step('next',next.value);};return step('next');};
 export const checkpointThen=(value,next)=>value&&typeof value.then==='function'?value.then(next):next(value);
@@ -12,7 +13,7 @@ export function reserveCheckpointRoom(service,key,existing,validate=()=>{}){
  if(!row){row={references:0,room:null};reservations.set(key,row);}row.references++;
  return{
   check(room){checkState(room);if(present(room)){row.room=room;return;}if(checkpointRoomCount(service)>service.maxRooms)throw Object.assign(Error('房間數量已滿，請稍後再恢復。'),{code:'CHECKPOINT_CAPACITY'});},
-  mounted(room){row.room=room;},
+  mounted(room){row.room=room;bindCedarRoom(service,room,room.cedarRecovery);},
   release(){if(--row.references===0&&reservations.get(key)===row)reservations.delete(key);},
  };
 }
@@ -42,7 +43,7 @@ return 'ok'`;
 const rejected=reason=>Object.assign(Error(reason==='claimed'?'此站間摘要已由另一服務程序恢復；請使用最新站間摘要。':'已有較新的站間摘要，或持久紀錄已失效；不能使用舊續局碼。'),{code:'CHECKPOINT_REJECTED'});
 /** One Redis Lua transaction is the authority. A missing configuration is explicitly volatile. */
 export class AsterCheckpointLedger {
- constructor(options={}){this.store=options.store??{configured:false};this.persistent=this.store.configured===true;this.mode=this.persistent?'redis-rest':'volatile';}
+ constructor(options={}){this.store=options.store??{configured:false};this.persistent=this.store.configured===true;this.mode=this.persistent?'redis-rest':'volatile';this.recovery=this.persistent&&options.recovery?new CedarCheckpointRecovery({...typeof options.recovery==='object'?options.recovery:{},store:this.store}):null;}
  async operation(namespace,payload,op,previous=0,owner='',ttl){
   if(!this.persistent)return;
   let result;try{result=await this.store.command('EVAL',CHECKPOINT_ATOMIC,1,'taipei-gp:aster:checkpoint:'+namespace+':'+payload.lineage,op,payload.generation,payload.id,op==='claim'?owner:previous,JSON.stringify({generation:payload.generation,id:payload.id,expiresAt:payload.expiresAt}),Math.max(1,Math.ceil(ttl??1)));}catch{throw Object.assign(Error('持久續局儲存暫時無法確認；未允許恢復或發布，請稍後重試。'),{code:'CHECKPOINT_STORAGE_UNAVAILABLE'});}
@@ -51,5 +52,5 @@ export class AsterCheckpointLedger {
  publish(namespace,payload,previous,now){return this.operation(namespace,payload,'publish',previous,'',payload.expiresAt-now);}
  check(namespace,payload){return this.operation(namespace,payload,'check');}
  claim(namespace,payload,owner){return this.operation(namespace,payload,'claim',0,owner);}
- capability(){return{version:ASTER_CHECKPOINT_VERSION,mode:this.mode,persistent:this.persistent,atomicClaims:this.persistent,restartReplayProtection:this.persistent,claimRecovery:'same-process-only-after-first-restore'};}
+ capability(){return{version:ASTER_CHECKPOINT_VERSION,mode:this.mode,persistent:this.persistent,atomicClaims:this.persistent,restartReplayProtection:this.persistent,claimRecovery:this.recovery?'leased-station-only-with-fencing':'same-process-only-after-first-restore',cedarRecovery:this.recovery?.capability()??null};}
 }

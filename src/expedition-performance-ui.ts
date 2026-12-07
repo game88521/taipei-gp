@@ -9,8 +9,8 @@ const fixed=(value:number|null,digits=1)=>value===null?'未量測':value.toFixed
 const seconds=(value:number)=>fixed(value/1000)+' 秒';
 const exclusionLabels:Record<PerformanceExclusion,string>={hidden:'背景頁面',menu:'選單／暫停',map:'地圖',inactive:'未駕駛',invalidDelta:'無效間隔'};
 /** Rex <game88521@gmail.com>. Explicit local collection; render comparisons do not change simulation settings. */
-export function mountExpeditionPerformance(host:HTMLElement,scope:'main'|'multiplayer',options:ExpeditionPerformanceOptions){
- const meter=new ExpeditionPerformance(),spatial=new MeridianPerformance(),panel=make('details');panel.className='expedition-settings expedition-performance';panel.id=`expedition-performance-${scope}`;
+export function mountExpeditionPerformance(host:HTMLElement,scope:'main'|'multiplayer',options:ExpeditionPerformanceOptions,injected?:{panel:HTMLDetailsElement;meter:ExpeditionPerformance;spatial:MeridianPerformance}){
+ const meter=injected?.meter??new ExpeditionPerformance(),spatial=injected?.spatial??new MeridianPerformance(),panel=injected?.panel??make('details');panel.replaceChildren();panel.className='expedition-settings expedition-performance';panel.id=`expedition-performance-${scope}`;
  const title=make('summary','效能採樣與報告'),lead=make('p','先選情境與解析度，再開始實際駕駛。只量本頁；真機溫度、耗電與外網負載尚未驗證。採樣不會自動保存或上傳。');
  const label=make('input');label.id=`expedition-perf-label-${scope}`;label.maxLength=40;label.placeholder='例如：同一路段／三位朋友／低畫質';label.autocomplete='off';
  const labelRow=make('label','情境標籤（最多40字）');labelRow.htmlFor=label.id;labelRow.append(label);

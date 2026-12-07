@@ -1,4 +1,5 @@
 // 由 main.ts 拆出來（行為不變）：存檔（localStorage）
+import {parseCedarTraining,type CedarTrainingData} from './cedar-training';
 import { parseCargoCheckpoint, parseCargoSettled, parseRouteDriftRecords, type CargoCheckpoint, type RouteDriftRecords } from './evolution-city-models';
 import type { Level } from './quality';
 import type { Stats } from './achievements';
@@ -24,6 +25,7 @@ export interface TrackRec { best: number | null; sectors: (number | null)[]; gho
 export interface Save { schema?: number; playerId?: string; records?: Record<string, TrackRec>; damage?: Record<string, number>; ledger?: Transaction[]; trackV?: string; gpBest?: number | null; freePos?: { x: number; z: number; h: number; y?: number }; season?: SeasonSave; seasonHistory?: SeasonRecord[]; circuits?: Record<string, TrackRec>; best: number | null; sectors: (number | null)[]; ghost: Ghost | null; opts: Record<string, boolean | string>; steer?: SteerMode; car?: string; touch?: 'auto' | 'on' | 'off'; time?: string; sens?: number; curve?: 'linear' | 'gentle'; tc?: { size: number; op: number; pos: 'std' | 'swap' | 'lift' | 'swap-lift' }; tilt?: { inv: boolean; zero: number; dead: number }; vol?: { master: number; engine: number; fx: number; others?: number; ambient?: number }; tutDone?: boolean; name?: string; stats?: Partial<Stats>; ach?: string[]; owned?: string[]; paints?: Record<string, string[]>; paint?: Record<string, string>; street?: Record<string, number>; quality?: Level | 'auto'; taxi?: { money: number; trips: number } }
 export const KEY = 'taipei-gp-v2'; // v2 = 真實街道賽道（舊賽道的紀錄與影子車不適用）
 export interface Save {
+  cedarTraining?: CedarTrainingData;
   horizonCity?: HorizonCitySave;
   horizonRacing?: HorizonRacingSave;
   routeDrift?: RouteDriftRecords;
@@ -57,7 +59,7 @@ interface GoodSnapshot { at: number; raw: string }
 const recovery: SaveRecoveryState = { blocked: false, reason: null, dropped: [], message: '', originalRaw: null, originalArchived: false, archiveError: null, hasSnapshot: false, snapshotAt: null };
 /** 設定可回退預設值；金錢、收藏、紀錄及進度的任何已知資料損失都必須先由玩家救援。缺少可選欄位不視為損壞。 */
 export function criticalSaveDrops(dropped: readonly string[]): string[] {
-  const critical = new Set(['best', 'sectors', 'ghost', 'gpBest', 'trackV', 'playerId', 'taxi', 'ledger', 'stats', 'ach', 'owned', 'paints', 'paint', 'street', 'circuits', 'records', 'damage', 'season', 'seasonHistory', 'freePos', 'driftChallenge', 'streetChallenge', 'streetSeries', 'taxiJob', 'taxiSettled', 'progress', 'policeCareer', 'routeDrift', 'cargoJob', 'cargoSettled', 'horizonCity', 'horizonRacing']);
+  const critical = new Set(['best', 'sectors', 'ghost', 'gpBest', 'trackV', 'playerId', 'taxi', 'ledger', 'stats', 'ach', 'owned', 'paints', 'paint', 'street', 'circuits', 'records', 'damage', 'season', 'seasonHistory', 'freePos', 'driftChallenge', 'streetChallenge', 'streetSeries', 'taxiJob', 'taxiSettled', 'progress', 'policeCareer', 'routeDrift', 'cargoJob', 'cargoSettled', 'horizonCity', 'horizonRacing', 'cedarTraining']);
   return dropped.filter((field) => critical.has(field.split('.')[0]));
 }
 let lastGood: GoodSnapshot | null = null, reloadRequired = false, originalObserved = false;
@@ -510,6 +512,8 @@ export function parseSaveFile(text: string): { ok: true; save: Save; dropped: st
   take('season', parseSeasonSave(src.season));
   take('seasonHistory', parseSeasonHistory(src.seasonHistory));
   take('horizonRacing', parseHorizonRacing(src.horizonRacing));
+  take('cedarTraining',parseCedarTraining(src.cedarTraining));
+  if(src.cedarTraining===null)dropped.push('cedarTraining');
   if (src.horizonRacing === null) dropped.push('horizonRacing');
   const rawSeason = src.season as { pending?: { checkpoint?: unknown } } | undefined;
   if (rawSeason?.pending?.checkpoint != null && !out.season?.pending?.checkpoint) dropped.push('season.pending.checkpoint');
@@ -549,7 +553,13 @@ let activeRules: RaceRules = (new URLSearchParams(location.search).get('rules') 
 const emptyRecord = (): TrackRec => ({ best: null, sectors: [null, null, null], ghost: null, gpBest: null });
 export const recordKey = (id: string, rules: RaceRules) => `${id || 'taipei'}:${rules}:${RECORD_VERSION}`;
 const applyRecord = (r: TrackRec) => Object.assign(save, { best: r.best, sectors: [...r.sectors], ghost: r.ghost, trackV: r.v, gpBest: r.gpBest ?? null });
-function storeActiveRecord() { (save.records ??= {})[recordKey(CIRCUIT_ID ?? '', activeRules)] = { best: save.best, sectors: [...save.sectors], ghost: save.ghost, v: save.trackV, gpBest: save.gpBest ?? null }; }
+function storeActiveRecord() {
+  const key = recordKey(CIRCUIT_ID ?? '', activeRules);
+  // Training/settings writes must not create a formal result for a track never raced.
+  // Existing rows still persist explicit resets, and any earned lap/sector/ghost/GP data is kept.
+  if (!save.records?.[key] && save.best == null && save.sectors.every(value => value == null) && save.ghost == null && save.gpBest == null) return;
+  (save.records ??= {})[key] = { best: save.best, sectors: [...save.sectors], ghost: save.ghost, v: save.trackV, gpBest: save.gpBest ?? null };
+}
 function serializedSave(): Save { storeActiveRecord(); return { ...save, schema: 3, best: legacyTaipei.best, sectors: legacyTaipei.sectors, ghost: legacyTaipei.ghost, gpBest: legacyTaipei.gpBest, trackV: legacyTaipei.v, circuits: legacyCircuits }; }
 applyRecord(save.records?.[recordKey(CIRCUIT_ID ?? '', activeRules)] ?? emptyRecord());
 export const selectedRecordRules = () => activeRules;
@@ -560,7 +570,7 @@ export function stampOf(id: string, rules = activeRules): string | undefined { r
 export function playerIdentity(): string { if (!save.playerId || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(save.playerId)) { save.playerId = randomUuid(); writeSave(); } return save.playerId; }
 export function prepareImportedSave(s: Save, dropped: string[] = []): { save: Save; preserved: string[] } {
   const current = serializedSave(), out = { ...s }, preserved: string[] = [];
-  for (const k of ['season', 'seasonHistory', 'freePos', 'records', 'damage', 'ledger', 'playerId', 'driftChallenge', 'streetChallenge', 'streetSeries', 'taxiJob', 'taxiSettled', 'progress', 'policeCareer', 'routeDrift', 'cargoJob', 'cargoSettled', 'horizonCity', 'horizonRacing'] as const) if ((s[k] === undefined || dropped.some((name) => name === k || name.startsWith(k + '.'))) && current[k] !== undefined) { Object.assign(out, { [k]: current[k] }); preserved.push(k); }
+  for (const k of ['season', 'seasonHistory', 'freePos', 'records', 'damage', 'ledger', 'playerId', 'driftChallenge', 'streetChallenge', 'streetSeries', 'taxiJob', 'taxiSettled', 'progress', 'policeCareer', 'routeDrift', 'cargoJob', 'cargoSettled', 'horizonCity', 'horizonRacing', 'cedarTraining'] as const) if ((s[k] === undefined || dropped.some((name) => name === k || name.startsWith(k + '.'))) && current[k] !== undefined) { Object.assign(out, { [k]: current[k] }); preserved.push(k); }
   return { save: out, preserved };
 }
 /**

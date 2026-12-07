@@ -1,4 +1,5 @@
 import {randomBytes,randomUUID} from 'node:crypto';
+import {consumeCedarRoom} from './cedar-checkpoint-recovery.mjs';
 import {Car} from './physics.mjs';
 import {FRONTIER_CUP_VERSION,AURORA_CUP_VERSION,CUP_MATCH_KEYS,cupActiveIds,cupCompatible,cupExpectedPair,leaguePairs,cupIsComplete} from '../shared/frontier-cup.ts';
 export const CUP_RESUME_MS=15000;
@@ -46,6 +47,7 @@ export function cupReceive(s,c,m,now){
  if(!cup)return fail(s,c,m,'請先建立好友盃。');
  if(m.type==='cup-start'){
   if(cup.status!=='ready'||r.phase!=='lobby'||!cupCompatible(r)||[...r.players.values()].some(q=>q.expired||!q.connected||!q.loaded||!q.ready||!q.supportsCup))return fail(s,c,m,'本小場需要四個原席都已連線、載入並重新準備；失去原席且逾期時，請取消整盃後重開。');
+  const pending=consumeCedarRoom(r,()=>s.receive(c,m));if(pending)return pending;
   r.phase='countdown';r.matchId=randomUUID();r.startAt=now+3000;r.simAt=r.startAt;r.firstFinishAt=null;r.updatedAt=now;
   cup.status='running';cup.revision++;match.status='running';match.matchId=r.matchId;
   for(const q of r.players.values())s.resetPlayer(r,q,now);

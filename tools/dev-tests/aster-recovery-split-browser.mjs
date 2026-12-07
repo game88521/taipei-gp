@@ -2,10 +2,10 @@
 import assert from 'node:assert/strict';
 import {setTimeout as delay} from 'node:timers/promises';
 import {FrontierBrowserHarness,click,focus} from './frontier-browser-harness.mjs';
-process.env.GP_MULTIPLAYER_CDP_PORT??='9336';
-assert.equal(process.env.GP_MULTIPLAYER_CDP_PORT,'9336','This suite uses the dedicated root CDP on 9336.');
-const files=['src/main.ts','src/aster-recovery.ts','src/aster-games-client.ts','src/aster-games-ui.ts','src/expedition-lazy-city.ts','src/summit-splitscreen.ts','src/summit-split-input.ts','src/summit-split-race.ts','src/aster-perf-split.ts','src/frame-pacing.ts','src/expedition-performance.ts','src/expedition-performance-ui.ts','splitscreen.html','index.html'];
-const h=new FrontierBrowserHarness('aster-recovery-split-browser',new URL(import.meta.url),files,{server:{autoTick:false}});
+process.env.GP_MULTIPLAYER_CDP_PORT??='9338';
+assert.equal(process.env.GP_MULTIPLAYER_CDP_PORT,'9338','This suite uses the dedicated local root CDP on 9338.');
+const files=['src/main.ts','src/aster-recovery.ts','src/aster-games-client.ts','src/aster-games-ui.ts','src/expedition-lazy-city.ts','src/summit-splitscreen.ts','src/summit-split-input.ts','src/summit-split-race.ts','src/aster-perf-split.ts','src/frame-pacing.ts','src/expedition-performance.ts','src/expedition-performance-ui.ts','src/cedar-lazy-tools.ts','splitscreen.html','index.html'];
+const h=new FrontierBrowserHarness('aster-recovery-split-browser',new URL(import.meta.url),files,{server:{autoTick:false}});h.report.cdpPort=9338;
 h.report.limitations.push('WebGL 中斷使用真 renderer context 的 WEBGL_lose_context.loseContext()；沒有合成 webglcontextlost 事件或直接呼叫恢復函式。','同機雙人以明示 navigator.getGamepads 標準中立手把 fixture 提供 P2 裝置；不是實體手把。實際 requestAnimationFrame、WebGL draw、60Hz 物理與效能採樣均未替換或手動加速。','WebGL viewport／scissor／draw 記錄 wrapper 只旁錄原生呼叫並轉送原參數，會有量測開銷；此為本機實際繪製證據，不代表真機 FPS、GPU 時間或新舊版本改善幅度。','主頁沿用 harness 的低解析度 bootstrap；split 頁建立自己的真 WebGL renderer，以下繪製採樣固定使用 UI 選取的 0.65 比例。');
 let fatal,soloProtected,splitProtected,splitProtectionStartedAt;
 const immutableSolo='JSON.stringify({best:__gp.save.best,gpBest:__gp.save.gpBest,sectors:__gp.save.sectors,records:__gp.save.records,taxi:__gp.save.taxi,stats:__gp.save.stats,progress:__gp.save.progress})';
@@ -59,7 +59,7 @@ function assertViewports(row){
 }
 async function sampleSplit(p,{cap,width,height,label}){
  if(await p.evaluate('document.getElementById("split-menu").hidden'))await click(p,'split-pause');await p.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});await frames(p);await choose(p,'split-frame-limit',String(cap));
- if(!await p.evaluate('document.getElementById("expedition-performance-main").open'))await controlClick(p,'#expedition-performance-main > summary');await choose(p,'expedition-perf-scale-main','0.65');await click(p,'expedition-perf-start-main');await click(p,'split-resume');await p.until('document.getElementById("split-menu").hidden');
+ if(!await p.evaluate('document.getElementById("expedition-performance-main").open'))await controlClick(p,'#expedition-performance-main > summary');await p.until('!!document.getElementById("expedition-perf-scale-main")&&!!document.getElementById("expedition-perf-start-main")',15000);await choose(p,'expedition-perf-scale-main','0.65');await click(p,'expedition-perf-start-main');await click(p,'split-resume');await p.until('document.getElementById("split-menu").hidden');
  const warm=await p.evaluate('__split.presentation.draws');await p.until(`__split.presentation.draws>=${warm+2}`,30000);
  const before=await p.evaluate(`(()=>{const s=__asterSplitGL;s.viewports=[];s.scissors=[];s.drawCalls=0;s.drawByViewport={};return{at:performance.now(),work:__split.presentation};})()`);
  await delay(2500);

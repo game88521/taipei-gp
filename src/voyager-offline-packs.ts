@@ -1,11 +1,12 @@
 import {currentOfflineVersion,OfflineRegionManager,type OfflineRegion,type OfflineRegionState,type OfflineTile} from './offline-manager';
 export const PULSE_OFFLINE_PACK_IDS=['free','workshop','ctf','orienteer','survival'] as const;
-export interface VoyagerOfflinePack extends OfflineRegion {id:typeof PULSE_OFFLINE_PACK_IDS[number]}
+export const CEDAR_OFFLINE_PACK_IDS=[...PULSE_OFFLINE_PACK_IDS,'dual-practice','rides-solo'] as const;
+export interface VoyagerOfflinePack extends OfflineRegion {id:typeof CEDAR_OFFLINE_PACK_IDS[number]}
 const types=new Set(['text/javascript','text/css','text/html','application/json','image/svg+xml','image/png','application/manifest+json','application/octet-stream']);
 export function parseVoyagerOfflinePacks(value:unknown):VoyagerOfflinePack[] {
   const bad=()=>{throw Error('離線玩法清單不完整，請連線更新並重新載入。');};
   if(!value||typeof value!=='object'||Array.isArray(value))return bad();const v=value as {v?:unknown;packs?:unknown};
-  const expected=v.v===1?['free','workshop']:v.v===2?[...PULSE_OFFLINE_PACK_IDS]:[];
+  const expected=v.v===1?['free','workshop']:v.v===2?[...PULSE_OFFLINE_PACK_IDS]:v.v===3?[...CEDAR_OFFLINE_PACK_IDS]:[];
   if(!expected.length||!Array.isArray(v.packs)||v.packs.length!==expected.length)return bad();const seen=new Set<string>(),known=new Map<string,string>();
   return v.packs.map(p=>{if(!p||typeof p!=='object'||Array.isArray(p))return bad();const row=p as Record<string,unknown>;if(!expected.includes(String(row.id))||seen.has(String(row.id))||typeof row.name!=='string'||row.name.length>80||!Array.isArray(row.files)||row.files.length<3||row.files.length>1200)return bad();seen.add(String(row.id));const urls=new Set<string>();let total=0;
     const tiles:OfflineTile[]=row.files.map(f=>{if(!f||typeof f!=='object'||Array.isArray(f))return bad();const a=f as Record<string,unknown>;if(typeof a.url!=='string'||!(a.url==='/'||a.url==='/engine-worklet.js'||/^\/(?:assets|data)\/[A-Za-z0-9_./-]+$/.test(a.url)||/^\/(?:icon[^/]*\.(?:png|svg)|manifest.webmanifest)$/.test(a.url))||a.url.includes('..')||urls.has(a.url)||typeof a.bytes!=='number'||!Number.isSafeInteger(a.bytes)||a.bytes<=0||a.bytes>20_000_000||typeof a.sha256!=='string'||!/^[a-f0-9]{64}$/.test(a.sha256)||!types.has(String(a.contentType)))return bad();urls.add(a.url);total+=a.bytes;const signature=`${a.bytes}:${a.sha256}:${a.contentType}`;if(known.has(a.url)&&known.get(a.url)!==signature)return bad();known.set(a.url,signature);return {url:a.url,bytes:a.bytes,sha256:a.sha256,contentType:String(a.contentType)};});
@@ -15,7 +16,7 @@ export function parseVoyagerOfflinePacks(value:unknown):VoyagerOfflinePack[] {
 const mb=(n:number)=>`${(n/1048576).toFixed(1)} MB`;
 export function mountVoyagerOfflinePacks(host:HTMLElement) {
   const info=document.createElement('p'),status=document.createElement('p'),refresh=document.createElement('button'),cancel=document.createElement('button'),list=document.createElement('div');
-  info.textContent='依玩法一次準備介面、道路與完整城市地圖。搶旗、定向及生存路線共用城市資源，下載完成的相同檔案不重複下載或保存。完成後仍請在出發前重新檢查；瀏覽器可能清理離線資料。線上對戰需要連線。';status.setAttribute('role','status');refresh.type=cancel.type='button';refresh.id='voyager-packs-check';refresh.textContent='檢查離線包';cancel.textContent='取消準備';cancel.disabled=true;host.append(info,refresh,cancel,status,list);
+  info.textContent='依玩法一次準備介面、道路與完整城市地圖。搶旗、定向、生存、單人 AI 雙控及動態共乘共用城市資源，下載完成的相同檔案不重複下載或保存。完成後仍請在出發前重新檢查；瀏覽器可能清理離線資料。線上對戰需要連線。';status.setAttribute('role','status');refresh.type=cancel.type='button';refresh.id='voyager-packs-check';refresh.textContent='檢查離線包';cancel.textContent='取消準備';cancel.disabled=true;host.append(info,refresh,cancel,status,list);
   let manager:OfflineRegionManager|null=null,owner:ServiceWorker|null=null,busy=false,versionLabel='';
   const controls=()=>{refresh.disabled=busy;cancel.disabled=!manager?.downloading;for(const b of list.querySelectorAll('button'))b.disabled=busy||navigator.serviceWorker.controller!==owner;};
   const render=async(states?:OfflineRegionState[])=>{if(!manager)return;const rows=states??await manager.snapshot();list.replaceChildren();for(const row of rows){const item=document.createElement('section'),label=document.createElement('h4'),note=document.createElement('p'),button=document.createElement('button');item.className='voyager-pack';item.dataset.pack=row.id;item.dataset.ready=String(row.cached===row.total);label.textContent=row.name;note.textContent=`${row.cached===row.total?'完整，可離線啟動':'尚未完整'} · 版本 ${versionLabel} · 已驗證 ${row.cached}/${row.total} 個檔案 · ${mb(row.cachedBytes)} / ${mb(row.bytes)}`;button.textContent='準備／修復此玩法';button.type='button';button.dataset.preparePack=row.id;button.onclick=()=>void prepare(row.id);item.append(label,note,button);list.append(item);}controls();return rows;};

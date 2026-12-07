@@ -9,5 +9,5 @@ export function mountAsterMixedEntry(host:HTMLElement,mode:HTMLSelectElement,pra
  function render(locked:boolean){lastLocked=locked;const valid=(ASTER_MIXED_MODES as readonly string[]).includes(mode.value);label.hidden=difficulty.hidden=note.hidden=!valid;check.disabled=locked||!valid||practice.checked;difficulty.disabled=locked||!valid||!check.checked||practice.checked;}
  check.addEventListener('change',()=>render(lastLocked));
  // Entry locks its controls before reading options. Disabled presentation must not erase that explicit selection.
- return{render,options():{mixed?:{difficulty:AsterMixedState['difficulty']}}{return check.checked&&!practice.checked&&(ASTER_MIXED_MODES as readonly string[]).includes(mode.value)?{mixed:{difficulty:difficulty.value as AsterMixedState['difficulty']}}:{};}};
+ return{render,select(enabled:boolean){check.checked=enabled&&!practice.checked&&(ASTER_MIXED_MODES as readonly string[]).includes(mode.value);render(lastLocked);},options():{mixed?:{difficulty:AsterMixedState['difficulty']}}{return check.checked&&!practice.checked&&(ASTER_MIXED_MODES as readonly string[]).includes(mode.value)?{mixed:{difficulty:difficulty.value as AsterMixedState['difficulty']}}:{};}};
 }

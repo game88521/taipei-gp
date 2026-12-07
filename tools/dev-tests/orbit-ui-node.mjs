@@ -9,7 +9,7 @@ const report={...await startAudit(root,script,files),cases:[],networkRequested:f
 const ui=await import(await pureUrl(root,'orbit-ui-models.ts')),{ATLAS_MODES}=await import(await pureUrl(root,'atlas-modes.ts'));
 function test(name,fn){try{report.cases.push({name,status:'PASS',details:fn()});}catch(e){report.cases.push({name,status:'FAIL',error:String(e.stack)});}console.log(JSON.stringify(report.cases.at(-1)));}
 test('全部正式模式服務標示與圖像族群有效；四個新入口符合離線／連線契約',()=>{
- for(const mode of ATLAS_MODES){const info=ui.orbitModeInfo(mode);assert.ok(['race','city','team','flag','story','explore','workshop','drift'].includes(info.family));assert.equal(info.service,['online','coop'].includes(mode.group)?'service':'offline');assert.ok(info.goal.length>3);assert.equal(info.badge,info.service==='service'?'需連線服務':'可離線');}
+ for(const mode of ATLAS_MODES){const info=ui.orbitModeInfo(mode);assert.ok(['race','city','team','flag','story','explore','workshop','drift'].includes(info.family));assert.equal(info.service,mode.id==='cedar-rides'?'hybrid':['online','coop'].includes(mode.group)?'service':'offline');assert.ok(info.goal.length>3);assert.equal(info.badge,mode.id==='cedar-rides'?'單人可離線／合作需連線':info.service==='service'?'需連線服務':'可離線');}
  for(const[id,service]of[['ctf-offline','offline'],['orienteer-solo','offline'],['orienteer','service'],['dispatch','service'],['ctf-practice','service']]){const mode=ATLAS_MODES.find(m=>m.id===id);assert.ok(mode,id);assert.equal(ui.orbitModeInfo(mode).service,service);}
  assert.equal(ui.orbitModeInfo(ATLAS_MODES.find(m=>m.id==='duty')).goal,'完成公車勤務或道路救援');return{modes:ATLAS_MODES.length,newEntries:4};
 });

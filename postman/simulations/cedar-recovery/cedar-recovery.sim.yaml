@@ -1,0 +1,6 @@
+simulation: cedar-recovery-local
+routing: path
+mocks:
+  - name: Cedar application EVAL model
+    routeKey: cedar
+    path: postman/mocks/cedar-redis-rest/config.yaml

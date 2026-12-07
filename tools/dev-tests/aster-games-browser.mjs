@@ -1,19 +1,25 @@
-// Rex <game88521@gmail.com>. Run serially after the intended build on local 4317 / dedicated CDP 9336.
+// Rex <game88521@gmail.com>. Run serially after the intended build on local 4317 / dedicated CDP 9338.
 // Preparing this file does not launch Chrome, preview, or a server. Executing it starts a loopback test server.
 import assert from 'node:assert/strict';
 import {readFile,readdir} from 'node:fs/promises';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {FrontierBrowserHarness,click,focus,protectedSave} from './frontier-browser-harness.mjs';
+import {FrontierBrowserHarness,ROOT,click,focus,protectedSave} from './frontier-browser-harness.mjs';
+import {loadCedarCatalogControl,CEDAR_LEGACY_CATALOG_FILES} from './cedar-legacy-catalog-control.mjs';
+import {pureUrl} from './pure-module-loader.mjs';
 import {ASTER_GAMES_VERSION,ASTER_GAMES_REPLAY_VERSION,parseAsterGameInput,parseAsterGamesReplay} from '../../shared/aster-games.ts';
 
-process.env.GP_MULTIPLAYER_CDP_PORT??='9336';
-const files=['src/main.ts','src/aster-games-ui.ts','src/aster-games-client.ts','src/aster-games-release.ts','src/aster-games.css','src/input.ts','src/atlas-modes.ts','src/atlas-platform.ts','src/beacon-mode-launch.ts','src/aster-home.ts','shared/aster-games.ts','server/aster-games-service.mjs','server/index.mjs'];
-const h=new FrontierBrowserHarness('aster-games-browser',new URL(import.meta.url),files,{server:{autoTick:true}});
+process.env.GP_MULTIPLAYER_CDP_PORT??='9338';
+assert.equal(process.env.GP_MULTIPLAYER_CDP_PORT,'9338','This suite uses the dedicated local root CDP on 9338.');
+const {parseCedarAsterReplay,CEDAR_ASTER_REPLAY_VERSION}=await import(await pureUrl(ROOT,'../shared/cedar-aster-replay.ts'));
+const {COOP_CITY_STAMP}=await import(await pureUrl(ROOT,'../shared/nexus-coop.ts'));
+const files=['src/main.ts','src/aster-games-ui.ts','src/aster-games-client.ts','src/aster-games-release.ts','src/aster-games.css','src/input.ts','src/atlas-modes.ts','src/atlas-platform.ts','src/beacon-mode-launch.ts','src/aster-home.ts','shared/aster-games.ts','shared/cedar-aster-replay.ts','shared/nexus-coop.ts','server/aster-games-service.mjs','server/index.mjs'];
+const h=new FrontierBrowserHarness('aster-games-browser',new URL(import.meta.url),[...files,...CEDAR_LEGACY_CATALOG_FILES],{server:{autoTick:true}});h.report.cdpPort=9338;
 h.report.limitations.push(
  '兩個獨立 Chrome context 各有一個真 DOM 席位；不是外網雙真人、Safari 或手機實機。',
  '為免無頭 Chrome 低幀與背景分頁節流誤觸心跳逾時，CDP 每150ms呼叫既有 frame/step；不呼叫 client.input/command，不代按任何房間操作，不改 input.read 或權威車姿態。',
- '雙控換手使用明示權威 phase/epoch fixture；護送完成使用明示 gamesService.finish fixture。此套驗證階段介面、確認、圖形及下載，不宣稱自然完成360m；自然駕駛另見 aster-games-natural / aster-games-dual-natural。'
+ '雙控換手使用明示權威 phase/epoch fixture；護送完成使用明示 gamesService.finish fixture。此套驗證階段介面、確認、圖形及下載，不宣稱自然完成360m；自然駕駛另見 aster-games-natural / aster-games-dual-natural。',
+ '下載按鈕以真DOM與Browser下載完成事件驗證協商後的Cedar envelope；另明示呼叫原client.downloadReplay()驗v1真WS相容，該API相容fixture不是DOM手勢。'
 );
 let fatal,room,pumpTimer,pumping=false;
 const pumpErrors=[],downloads=new Map(),completedDownloads=new Set();
@@ -24,7 +30,7 @@ const idle=()=>({steer:0,throttle:false,brake:false,active:false});
 // Passive diagnostics only: no room command, transport, input, focus, or layout operation is replaced.
 const diagnosticBootstrap=`(()=>{
  const d=window.__asterGameDiag={version:1,commandCounts:{},maxCommandsIn1000Ms:0,maxInputsIn1000Ms:0,commandWindows:[],nonInputCommands:[],leaveEvents:[],socketEvents:[],messageCounts:{},serverErrors:[],serverSnapshots:[],instrumentationErrors:[]};
- const commandTypes=new Set(['create','join','resume','leave','input','ready','confirm','start','again','replay']),times=[],inputTimes=[];let gestureUntil=-Infinity,socketSerial=0;const watched=new WeakSet();
+ const commandTypes=new Set(['create','join','resume','leave','input','ready','confirm','start','again','replay','replay-envelope']),times=[],inputTimes=[];let gestureUntil=-Infinity,socketSerial=0;const watched=new WeakSet();
  const bounded=(rows,value,limit)=>{rows.push(value);if(rows.length>limit)rows.splice(0,rows.length-limit);};
  const element=e=>e instanceof Element?{tag:e.tagName,id:e.id||null}:null;
  const box=e=>{if(!(e instanceof Element))return null;const r=e.getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height,left:r.left,top:r.top,right:r.right,bottom:r.bottom};};
@@ -124,12 +130,13 @@ try{
  for(const p of h.pages){await p.until('!!__gp.asterGames');await p.evaluate(`window.__asterLegacyRaw=localStorage.getItem('taipei-gp-v2');window.__asterGameDomActions=[];for(const type of['click','change'])document.addEventListener(type,e=>{const target=e.target instanceof Element?e.target.closest('button,input,select'):null,id=target?.id??'';if(/^(aster-games-|atlas-launch-|aster-path-)/.test(id))__asterGameDomActions.push({type,id,trusted:e.isTrusted,at:performance.now()});},true);`);await p.evaluate(diagnosticBootstrap);}
  startPump();
 
- await h.test('11 51項catalog開啟雙控正確，關閉與重開不會自動建房',async()=>{
-  await action(a,'aster-path-all');assert.equal(await a.evaluate('document.querySelectorAll("#atlas-mode-list .atlas-launch").length'),51);
+ await h.test('11 原51筆定義逐欄保持、精確追加4筆與55個DOM入口；雙控關閉重開不自動建房',async()=>{
+  const{catalog:catalogControl,baseline}=await loadCedarCatalogControl(ROOT);h.report.catalogControl=baseline;
+  await action(a,'aster-path-all');assert.deepEqual(await a.evaluate('[...document.querySelectorAll("#atlas-mode-list .atlas-launch")].map(e=>e.id)'),catalogControl.ATLAS_MODES.map(row=>'atlas-launch-'+row.id),'All 55 DOM IDs and their order must match the frozen 51 plus four exact goldens');
   await catalog(a,'dual');assert.match(await a.evaluate('document.getElementById("aster-games-title").textContent'),/一車雙控/);await phonePanel(a,'dual-selection');
   assert.equal(await a.evaluate('__gp.asterGames.client.room'),null);assert.equal(h.app.gamesService.rooms.size,0);assert.equal(h.app.gamesService.clients.size,0);
   await action(a,'aster-games-close');await a.until('!__gp.asterGames.opened');await catalog(a,'dual');
-  for(const type of['create','join','resume','start'])assert.equal(await countWire(a,type),0);assert.equal(h.app.gamesService.rooms.size,0);return{catalogEntries:51,mode:'dual',reopenedWithoutAllocation:true,contexts:2};
+  for(const type of['create','join','resume','start'])assert.equal(await countWire(a,type),0);assert.equal(h.app.gamesService.rooms.size,0);return{catalogEntries:55,legacyEntries:51,cedarAdded:4,mode:'dual',reopenedWithoutAllocation:true,contexts:2};
  });
 
  await h.test('11 兩個獨立context由真DOM建房加房，全員需原始操控回中650ms後準備',async()=>{
@@ -172,13 +179,19 @@ try{
   const info=await a.evaluate(`(()=>{const r=${roomExpression},t=r.actors.find(a=>a.id==='target'),s=r.actors.find(a=>a.id==='player-0');return{humans:r.players.length,role:${selfExpression}.role,safety:r.escort.safety,targetIndependent:t.id!==s.id&&Math.hypot(t.pose.x-s.pose.x,t.pose.z-s.pose.z)>1,nearby:r.escort.nearby};})()`);assert.equal(info.humans,1);assert.equal(info.role,'escort');assert.equal(info.targetIndependent,true);assert.ok(info.safety>0&&info.safety<=100);await h.shot(a,'escort-independent-target-3d.png');const input=await inputProbe(a,'escort');return{...info,scene,input,started};
  });
 
- await h.test('12 明示權威完成fixture後手機直橫面板可達，再回桌面真下載匿名JSON',async()=>{
+ await h.test('12 完成fixture後手機直橫面板可達；桌面真下載Cedar匿名envelope並另驗舊v1真WS相容',async()=>{
   assert.equal(room.phase,'running');const target=room.actors.find(a=>a.id==='target');const fixture={kind:'authority-finish-fixture',method:'gamesService.finish',purpose:'結果面板及匿名JSON下載，非自然護送完成',reason:'complete',naturalCompletion:false,checkpointBefore:target.next,poseChanged:false};h.app.gamesService.finish(room,'complete',Date.now());(h.report.authorityFixtures??=[]).push(fixture);await phase('finished',[a]);await panel(a);assert.match(await a.evaluate('document.getElementById("aster-games-result").textContent'),/完成/);await phonePanel(a,'escort-results');
   await h.browser.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:h.evidence,browserContextId:h.contexts[0],eventsEnabled:true});h.browser.on('Browser.downloadWillBegin',e=>downloads.set(e.guid,e.suggestedFilename));h.browser.on('Browser.downloadProgress',e=>{if(e.state==='completed')completedDownloads.add(e.guid);});
-  await action(a,'aster-games-download');await a.until('__gp.asterGames.client.replay&&!__gp.asterGames.client.replayBusy',30000);const filename='taipei-escort-anonymous.json';await authorityUntil(()=>[...downloads].some(([guid,name])=>name===filename&&completedDownloads.has(guid)),'native anonymous JSON download',30000);assert.ok((await readdir(h.evidence)).includes(filename));
-  const raw=await readFile(path.join(h.evidence,filename),'utf8'),archive=JSON.parse(raw);assert.ok(parseAsterGamesReplay(archive));assert.equal(archive.v,ASTER_GAMES_REPLAY_VERSION);assert.equal(archive.mode,'escort');assert.equal(archive.reason,'complete');assert.deepEqual(archive.slots,[0]);assert.ok(archive.frames.length>1);assert.ok(archive.frames.every(f=>f.actors.length===2&&f.actors.some(a=>a.id==='target')));assert.ok(archive.events.some(e=>e.kind==='start'));assert.ok(archive.events.some(e=>e.kind==='finish'));assert.deepEqual(archive,await a.evaluate('__gp.asterGames.client.replay'));
-  for(const text of[room.code,room.runId,...[...room.players.values()].flatMap(p=>[p.id,p.name,p.token])])assert.equal(raw.includes(text),false,'archive excludes room / personal / private seat values');for(const field of['"token"','"selfId"','"name"','"code"','"endpoint"'])assert.equal(raw.includes(field),false,'anonymous archive excludes '+field);
-  assert.match(await a.evaluate('document.getElementById("aster-games-status").textContent'),/下載/);await h.shot(a,'escort-results-desktop-after-phone.png');h.report.downloadEvidence={filename,bytes:Buffer.byteLength(raw),frames:archive.frames.length,events:archive.events.length,anonymous:true,nativeDownloadCompleted:true,finishFixture:true};return h.report.downloadEvidence;
+  assert.equal(await a.evaluate('__gp.asterGames.client.cedarReplaySupported'),true,'The current server must advertise the Cedar envelope capability');const envelopeBefore=await countWire(a,'replay-envelope'),legacyBefore=await countWire(a,'replay');
+  await action(a,'aster-games-download');await a.until('__gp.asterGames.client.cedarReplay&&!__gp.asterGames.client.replayBusy',30000);const filename='taipei-escort-anonymous.json';await authorityUntil(()=>[...downloads].some(([guid,name])=>name===filename&&completedDownloads.has(guid)),'native anonymous JSON download',30000);assert.ok((await readdir(h.evidence)).includes(filename));
+  const raw=await readFile(path.join(h.evidence,filename),'utf8'),archive=JSON.parse(raw);assert.ok(parseCedarAsterReplay(archive,COOP_CITY_STAMP),'Strict Cedar envelope parser and server city identity');assert.equal(archive.schema,1);assert.equal(archive.version,CEDAR_ASTER_REPLAY_VERSION);assert.equal(archive.cityStamp,COOP_CITY_STAMP);assert.equal(archive.rulesVersion,ASTER_GAMES_VERSION);assert.deepEqual(archive.course,room.course);assert.deepEqual(archive,await a.evaluate('__gp.asterGames.client.cedarReplay'));assert.ok(await countWire(a,'replay-envelope')>envelopeBefore);assert.equal(await countWire(a,'replay'),legacyBefore,'The true UI download uses the negotiated envelope protocol');
+  const record=archive.record;assert.ok(parseAsterGamesReplay(record));assert.equal(record.v,ASTER_GAMES_REPLAY_VERSION);assert.equal(record.mode,'escort');assert.equal(record.reason,'complete');assert.deepEqual(record.slots,[0]);assert.ok(record.frames.length>1);assert.ok(record.frames.every(f=>f.actors.length===2&&f.actors.some(a=>a.id==='target')));assert.ok(record.events.some(e=>e.kind==='start'));assert.ok(record.events.some(e=>e.kind==='finish'));
+  // Explicit compatibility fixture: exercise the retained original client API
+  // over the real local WS, without labelling it as a user download gesture.
+  const legacy=await a.evaluate('__gp.asterGames.client.downloadReplay()');assert.ok(parseAsterGamesReplay(legacy));assert.equal(legacy.v,ASTER_GAMES_REPLAY_VERSION);assert.deepEqual(legacy,record,'The original v1 protocol returns exactly the envelope record');assert.deepEqual(legacy,await a.evaluate('__gp.asterGames.client.replay'));assert.equal(await a.evaluate('__gp.asterGames.client.replayBusy'),false);assert.ok(await countWire(a,'replay')>legacyBefore);
+  for(const source of[raw,JSON.stringify(legacy)]){for(const text of[room.code,room.runId,...[...room.players.values()].flatMap(p=>[p.id,p.name,p.token])])assert.equal(source.includes(text),false,'Both formats exclude room / personal / private seat values');for(const field of['"token"','"selfId"','"name"','"code"','"endpoint"'])assert.equal(source.includes(field),false,'Both anonymous formats exclude '+field);}
+  const compatibility={kind:'legacy-v1-api-compatibility',method:'AsterGamesClient.downloadReplay()',protocol:'replay/replay-part',realLoopbackWebSocket:true,trustedDomFlow:false,version:legacy.v,bytes:Buffer.byteLength(JSON.stringify(legacy)),recordEqualsEnvelope:true};(h.report.compatibilityFixtures??=[]).push(compatibility);
+  assert.match(await a.evaluate('document.getElementById("aster-games-status").textContent'),/下載/);await h.shot(a,'escort-results-desktop-after-phone.png');h.report.downloadEvidence={filename,bytes:Buffer.byteLength(raw),format:archive.version,mapVerified:true,frames:record.frames.length,events:record.events.length,anonymous:true,nativeDownloadCompleted:true,nativeUiProtocol:'replay-envelope',legacyCompatibility:compatibility,finishFixture:true};return h.report.downloadEvidence;
  });
 
  await h.test('兩玩法所有房間動作有trusted DOM事件，離房後無room／例外且原save不變',async()=>{
@@ -186,8 +199,8 @@ try{
   for(const p of h.pages){const row=await p.evaluate(`(()=>{const wire=__frontierWire.filter(m=>m.v===${JSON.stringify(ASTER_GAMES_VERSION)});return{actions:__asterGameDomActions,commandCounts:wire.reduce((counts,m)=>(counts[m.type]=(counts[m.type]??0)+1,counts),{}),inputs:wire.filter(m=>m.type==='input').map(m=>({role:m.role,input:m.input})),protected:${protectedSave},rawUnchanged:localStorage.getItem('taipei-gp-v2')===__asterLegacyRaw,seatPresent:sessionStorage.getItem(${JSON.stringify(seatKey)})!==null,dom:{panelHidden:document.getElementById('aster-games-overlay').classList.contains('hidden'),hudHidden:document.getElementById('aster-games-hud').hidden}};})()`);
    assert.ok(row.actions.length>10);assert.ok(row.actions.every(e=>e.trusted),'all observed catalog and game control events trusted');assert.equal(row.rawUnchanged,true);assert.equal(row.seatPresent,false);assert.deepEqual(row.dom,{panelHidden:true,hudHidden:true});assert.equal(row.protected,await p.evaluate('__frontierProtected'));for(const input of row.inputs)assert.ok(parseAsterGameInput(input.input,input.role));delete row.inputs;delete row.protected;rows.push(row);
   }
-  for(const type of['create','join','ready','start','confirm','resume','leave','replay'])assert.ok(rows.some(r=>r.commandCounts[type]>0),'real loopback '+type);
-  const expected=[['aster-games-create','create'],['aster-games-join','join'],['aster-games-ready','ready'],['aster-games-start','start'],['aster-games-confirm','confirm'],['aster-games-resume','resume'],['aster-games-leave','leave'],['aster-games-download','replay']];for(const[id,type]of expected)assert.ok(rows.some(r=>r.commandCounts[type]>0&&r.actions.some(e=>e.id===id&&e.type==='click'&&e.trusted)),id+' trusted action and wire evidence');
+  for(const type of['create','join','ready','start','confirm','resume','leave','replay','replay-envelope'])assert.ok(rows.some(r=>r.commandCounts[type]>0),'real loopback '+type);assert.ok(h.report.compatibilityFixtures?.some(f=>f.kind==='legacy-v1-api-compatibility'&&f.realLoopbackWebSocket&&!f.trustedDomFlow),'Legacy v1 replay is separately disclosed as an API compatibility fixture');
+  const expected=[['aster-games-create','create'],['aster-games-join','join'],['aster-games-ready','ready'],['aster-games-start','start'],['aster-games-confirm','confirm'],['aster-games-resume','resume'],['aster-games-leave','leave'],['aster-games-download','replay-envelope']];for(const[id,type]of expected)assert.ok(rows.some(r=>r.commandCounts[type]>0&&r.actions.some(e=>e.id===id&&e.type==='click'&&e.trusted)),id+' trusted action and wire evidence');
   assert.deepEqual(pumpErrors,[]);assert.deepEqual(h.report.exceptions,[]);assert.deepEqual(h.report.externalRequests,[]);assert.ok(Object.values(roomCounts()).every(n=>n===0));h.report.domAndWireEvidence=rows;h.report.roomsBeforeShutdown=roomCounts();return{pages:rows.map(r=>({trustedActions:r.actions.length,commandCounts:r.commandCounts,legacySaveUnchanged:r.rawUnchanged})),roomCounts:roomCounts(),exceptions:0,externalRequests:0};
  });
 }catch(error){

@@ -1,6 +1,7 @@
 // Rex <game88521@gmail.com>. HMAC-authenticated station summaries; never accepts a live car or session token.
 import {randomBytes,createHash,createHmac,timingSafeEqual} from 'node:crypto';
 import {AsterCheckpointLedger,checkpointThen} from './aster-checkpoint-ledger.mjs';
+import {releaseCedarRoom} from './cedar-checkpoint-recovery.mjs';
 import {MERIDIAN_CHECKPOINT_VERSION,MERIDIAN_CHECKPOINT_TTL,MERIDIAN_CHECKPOINT_MAX_TICKET,MERIDIAN_CHECKPOINT_KINDS,parseCheckpointPayload,checkpointStateSafe} from '../shared/meridian-checkpoints.ts';
 const id=()=>randomBytes(12).toString('hex'),hash=value=>createHash('sha256').update(value).digest('hex'),fail=message=>{throw Object.assign(Error(message),{code:'CHECKPOINT_REJECTED'});};
 const same=(a,b)=>typeof a==='string'&&typeof b==='string'&&/^[a-f0-9]{64}$/.test(a)&&/^[a-f0-9]{64}$/.test(b)&&timingSafeEqual(Buffer.from(a,'hex'),Buffer.from(b,'hex'));
@@ -22,9 +23,10 @@ export class MeridianCheckpoints{
  publishSeal(fingerprint,candidate){
   if(candidate.work)return candidate.work;
   if(candidate.sealed.expiresAt<=this.now()){if(this.pendingSeals.get(fingerprint)===candidate)this.pendingSeals.delete(fingerprint);fail('待確認站間摘要已到期，請重新保存');}
-  candidate.work=this.ledger.publish(candidate.kind,candidate.sealed,candidate.previous,this.now()).then(()=>{
+  candidate.work=this.ledger.publish(candidate.kind,candidate.sealed,candidate.previous,this.now()).then(async()=>{
+   if(this.ledger.recovery){const lease=await this.ledger.recovery.prepare(candidate.kind,candidate.sealed,this.owner);await lease.mount();(this.recoveryLeases??=new Map()).set(candidate.kind+':'+candidate.sealed.id,lease);}
    if(this.pendingSeals.get(fingerprint)===candidate)this.pendingSeals.delete(fingerprint);if(candidate.sealed.expiresAt<=this.now())fail('待確認站間摘要已到期，請重新保存');this.rememberSeal(candidate.kind,candidate.sealed);return candidate.sealed;
-  },error=>{candidate.work=null;if((error?.code==='CHECKPOINT_REJECTED'||candidate.sealed.expiresAt<=this.now())&&this.pendingSeals.get(fingerprint)===candidate)this.pendingSeals.delete(fingerprint);throw error;});
+  }).catch(error=>{candidate.work=null;if((error?.code==='CHECKPOINT_REJECTED'||candidate.sealed.expiresAt<=this.now())&&this.pendingSeals.get(fingerprint)===candidate)this.pendingSeals.delete(fingerprint);throw error;});
   return candidate.work;
  }
  rememberSeal(kind,sealed){const key=kind+':'+sealed.lineage,old=this.latest.get(key);if(!old||old.generation<sealed.generation)this.latest.set(key,{generation:sealed.generation,expiresAt:sealed.expiresAt});}
@@ -52,6 +54,7 @@ export class MeridianCheckpoints{
   try{lease=preflight?.(existing?.handle);}catch(error){globalLease.release();throw error;}
   const release=()=>{try{lease?.release();}finally{globalLease.release();}};
   const attach=()=>{const current=this.live.get(key);if(current&&guard)guard(current.handle);lease?.check(current?.handle);const handle=this.active(payload.kind,payload.id,create);lease?.mounted(handle);return handle;};
+  if(this.ledger.recovery){return this.ledger.recovery.prepare(payload.kind,payload,this.owner).then(async context=>{(this.recoveryLeases??=new Map()).set(key,context);const handle=attach();await context.mount();return handle;}).finally(release);}
   if(this.ledger.persistent){let claim;try{claim=this.ledger.claim(payload.kind,payload,this.owner);}catch(error){release();throw error;}return Promise.resolve(claim).then(attach).finally(release);}
   try{return attach();}finally{release();}
  }
@@ -61,7 +64,7 @@ export class MeridianCheckpoints{
   if(!row&&!this.live.has(key)&&this.liveCount()>=64)fail('站間恢復房已滿');if(!row){row={references:0};this.liveReservations.set(key,row);}row.references++;
   return{release:()=>{if(--row.references===0&&this.liveReservations.get(key)===row)this.liveReservations.delete(key);}};
  }
- active(kind,checkpointId,create){this.sweep();const key=kind+':'+checkpointId,old=this.live.get(key);if(old)return old.handle;if(this.liveCount()-(this.liveReservations.has(key)?1:0)>=64)fail('站間恢復房已滿');const handle=create();this.live.set(key,{handle});return handle;}
- forget(kind,checkpointId,handle){const key=kind+':'+checkpointId;if(this.live.get(key)?.handle===handle)this.live.delete(key);}
+ active(kind,checkpointId,create){this.sweep();const key=kind+':'+checkpointId,old=this.live.get(key),lease=this.recoveryLeases?.get(key);const bind=handle=>{if(lease){if(handle.cedarRecovery!==lease)lease.bind(null,handle);lease.watch(this,key,()=>{if(this.live.get(key)?.handle===handle)this.live.delete(key);if(this.recoveryLeases?.get(key)===lease)this.recoveryLeases.delete(key);});}return handle;};if(old)return bind(old.handle);if(this.liveCount()-(this.liveReservations.has(key)?1:0)>=64)fail('站間恢復房已滿');const handle=bind(create());this.live.set(key,{handle});return handle;}
+ forget(kind,checkpointId,handle){const key=kind+':'+checkpointId;if(this.live.get(key)?.handle===handle)this.live.delete(key);if(this.recoveryLeases?.has(key)&&this.recoveryLeases.get(key)===handle?.cedarRecovery){releaseCedarRoom(handle);this.recoveryLeases.delete(key);}}
  sweep(){const now=this.now();for(const [key,value]of this.latest)if(value.expiresAt<=now)this.latest.delete(key);for(const [key,candidate]of this.pendingSeals)if(!candidate.work&&candidate.sealed.expiresAt<=now)this.pendingSeals.delete(key);}
 }

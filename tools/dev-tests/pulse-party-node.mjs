@@ -11,11 +11,12 @@ import {SOCIAL_VERSION,parseSocialRoom} from '../../shared/expedition-social.ts'
 import {PARTY_VERSION} from '../../shared/aurora-social.ts';
 import {PULSE_PARTY_VERSION,parsePulsePartyState} from '../../shared/pulse-party.ts';
 import {partySnapshot,scoreParty} from '../../server/aurora-social-service.mjs';
-import {beaconSocialQuery} from '../../src/beacon-mode-launch.ts';
+import {pureUrl} from './pure-module-loader.mjs';
 import {WireClient} from './multiplayer-test-helpers.mjs';
 import {startAudit,finishAudit} from './summit-workshop-audit.mjs';
-const root=fileURLToPath(new URL('../../',import.meta.url)),files=['shared/pulse-party.ts','server/pulse-party-service.mjs','shared/aurora-social.ts','server/aurora-social-service.mjs','server/meridian-party-checkpoints.mjs','server/expedition-social-service.mjs','shared/expedition-social.ts','src/pulse-party-ui.ts'];
+const root=fileURLToPath(new URL('../../',import.meta.url)),files=['shared/pulse-party.ts','server/pulse-party-service.mjs','shared/aurora-social.ts','server/aurora-social-service.mjs','server/meridian-party-checkpoints.mjs','server/expedition-social-service.mjs','shared/expedition-social.ts','src/pulse-party-ui.ts','src/beacon-mode-launch.ts','src/cedar-mode-entry.ts','shared/aster-mixed.ts','tools/dev-tests/pure-module-loader.mjs'];
 const report={status:'FAIL',cases:[],localOnly:true,externalRequests:0,realLoopbackWebSocket:true,limitations:['CTF finishes by real authority timeout. Later station scoring uses explicit service.finish fixture to inspect atomic remapping and checkpoint identity; this is not full human competition or balance evidence.'],...await startAudit(root,new URL(import.meta.url),files)};
+const {beaconSocialQuery}=await import(await pureUrl(root,'beacon-mode-launch.ts'));
 let now=1e6,service;const peers=[],http=createServer(),wss=new WebSocketServer({server:http}),key='b'.repeat(64),make=()=>new ExpeditionSocialService({now:()=>now,maxRooms:8,checkpoints:new MeridianCheckpoints({key,now:()=>now})});service=make();wss.on('connection',ws=>service.accept(ws));await new Promise(r=>http.listen(0,'127.0.0.1',r));const url='ws://127.0.0.1:'+http.address().port+'/city-social';
 const caps={v:SOCIAL_VERSION,pulseAiVersion:'pulse-ctf-ai-v1',ctfPracticeVersion:'prism-ctf-practice-v1',rotationVersion:'meridian-tandem-rotation-v1',partyVersion:PARTY_VERSION,pulsePartyVersion:PULSE_PARTY_VERSION,convoyVersion:'frontier-convoy-v1',crownVersion:'frontier-crown-v1',ctfVersion:'lantern-ctf-v1',controlVersion:'prism-city-control-v1',orienteerVersion:'orbit-orienteer-v1',dispatchVersion:'orbit-dispatch-v1'};
 async function wire(){const c=await new WireClient(url).open();peers.push(c);await c.until(m=>m.type==='hello');return c;}

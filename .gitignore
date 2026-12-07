@@ -73,3 +73,15 @@ tools/dev-tests/aster-*-evidence-*/
 tools/dev-tests/aster-ai-diagnosis-*/
 tools/dev-tests/aster-validation-*/
 .aster-local-browser-profile/
+
+# Cedar 本機回歸證據；固定啟動參考是明示的修前控制fixture。
+tools/dev-tests/cedar-*.json
+!tools/dev-tests/cedar-startup-reference.json
+tools/dev-tests/cedar-*-evidence-*/
+tools/dev-tests/cedar-validation-*/
+tools/dev-tests/cedar-allocation-*/
+tools/dev-tests/cedar-recovery-simulation-*/
+tools/dev-tests/cedar-*.log
+tools/dev-tests/cedar-*.ndjson
+tools/dev-tests/cedar-*.txt
+.cedar-local-browser-profile/

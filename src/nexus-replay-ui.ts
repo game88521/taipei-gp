@@ -1,7 +1,7 @@
 import {OrbitReplaySampler,OrbitReplayPacer} from '../shared/orbit-replay';
 import {mountOrbitReplayTimeline} from './orbit-replay-timeline';
 import './nexus-replay.css';
-import {VoyagerPhoto} from './voyager-photo';
+import {CedarPhoto as VoyagerPhoto} from './cedar-lazy-tools';
 import {decodeMultiplayerReplay,parseMultiplayerReplay,REPLAY_MAX_CHARS,type MultiplayerReplay} from '../shared/nexus-replay';
 import {getMultiplayerTrack} from '../shared/multiplayer-tracks';
 import {ReplayLibrary} from './nexus-replay-library';

@@ -90,6 +90,12 @@ function kindGeometry(kind: Kind) {
 const CAR_COLORS = ['#f2f2f0', '#1c1c1e', '#8a8f96', '#c0c4c8', '#7a1c22', '#1f3a6b', '#e8e2d0', '#3b3f45'];
 const SCOOTER_COLORS = ['#e8e8e8', '#2a2a2a', '#c8102e', '#1f5fa8', '#e8c840', '#7fb8d8', '#f0a0b0'];
 
+const CEDAR_LIGHT_SIDES: readonly (readonly number[])[] = [[-.6,.6],[-.6,.6],[-.9,.9],[0],[-.6,.6]];
+/** Per-renderer scratch only; no simulation, random, or agent-state ownership. */
+export function cedarTrafficScratch() {
+  return {counts:[0,0,0,0,0],m:new THREE.Matrix4(),q:new THREE.Quaternion(),up:new THREE.Vector3(0,1,0),one:new THREE.Vector3(1,1,1),pos:new THREE.Vector3(),fwd:new THREE.Vector3(0,0,1),side:new THREE.Vector3(1,0,0),roll:new THREE.Quaternion(),bs:new THREE.Vector3(),head:new THREE.Color(3,2.8,2.3),tail:new THREE.Color(2.4,.15,.1),amber:new THREE.Color(3,1.5,.1),lm:new THREE.Matrix4(),off:new THREE.Matrix4()};
+}
+
 export class Traffic {
   private edges: DEdge[] = [];
   private spawnable: DEdge[] = [];
@@ -407,8 +413,10 @@ export class Traffic {
   }
 
   /** 附近的車（給街頭飆車的對手閃車用） */
-  near(x: number, z: number, r: number) {
-    return this.agents.filter((a) => a.alive && Math.abs(a.x - x) < r && Math.abs(a.z - z) < r);
+  near(x: number, z: number, r: number, out: Agent[] = []) {
+    out.length = 0;
+    for (const a of this.agents) if (a.alive && Math.abs(a.x - x) < r && Math.abs(a.z - z) < r) out.push(a);
+    return out;
   }
 
   update(dt: number, player: { x: number; z: number; h: number; v: number; y?: number }, extras: { x: number; z: number; v: number; y?: number }[] = []) {
@@ -601,10 +609,19 @@ export class Traffic {
     }
   }
 
+  private renderScratch: ReturnType<typeof cedarTrafficScratch> | null = null;
   render(dt: number) {
-    const counts = [0, 0, 0, 0, 0];
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1), pos = new THREE.Vector3();
-    const fwd = new THREE.Vector3(0, 0, 1), side = new THREE.Vector3(1, 0, 0), roll = new THREE.Quaternion();
+    // Preserve visual heading continuity while skipping all hidden instance uploads.
+    if (!this.renderVisible) {
+      for (const a of this.agents) if (a.alive) {
+        const d = Math.atan2(Math.sin(a.h - a.vh), Math.cos(a.h - a.vh));
+        a.vh += d * Math.min(1, dt * 8);
+      }
+      return;
+    }
+    const scratch = this.renderScratch ??= cedarTrafficScratch();
+    const {counts,m,q,up,one,pos,fwd,side,roll,bs,head,tail,amber,lm,off} = scratch;
+    counts.fill(0);
     for (const a of this.agents) {
       if (!a.alive) continue;
       let d = a.h - a.vh;
@@ -621,7 +638,6 @@ export class Traffic {
       mm.paint.setColorAt(i, a.color);
     }
     let nb = 0;
-    const bs = new THREE.Vector3();
     for (const a of this.agents) {
       if (!a.alive) continue;
       const wide = a.kind === 3 ? 0.9 : a.kind === 2 ? 3.2 : 2.4;
@@ -634,7 +650,7 @@ export class Traffic {
     // 車燈
     let nl = 0;
     {
-      const head = new THREE.Color(3, 2.8, 2.3), tail = new THREE.Color(2.4, 0.15, 0.1), amber = new THREE.Color(3, 1.5, 0.1), lm = new THREE.Matrix4(), off = new THREE.Matrix4();
+
       const blinkOn = prismReduceFlashes() || (this.t * 2.2) % 1 < 0.5;
       const cap = this.carLights.instanceMatrix.count;
       for (const a of this.agents) {
@@ -644,7 +660,7 @@ export class Traffic {
         if (nl + 6 > cap) break;
         q.setFromAxisAngle(up, a.vh + a.kh);
         m.compose(pos.set(a.x + a.kx, a.y, a.z + a.kz), q, one);
-        const L = KIND_LEN[a.kind] / 2 + 0.03, sides = a.kind === 3 ? [0] : a.kind === 2 ? [-0.9, 0.9] : [-0.6, 0.6], y = a.kind === 2 ? 0.85 : a.kind === 3 ? 0.95 : 0.75;
+        const L = KIND_LEN[a.kind] / 2 + 0.03, sides = CEDAR_LIGHT_SIDES[a.kind], y = a.kind === 2 ? 0.85 : a.kind === 3 ? 0.95 : 0.75;
         if (this.lightsOn) for (const s of sides) {
           lm.multiplyMatrices(m, off.makeTranslation(s, y, L)); this.carLights.setMatrixAt(nl, lm); this.carLights.setColorAt(nl++, head);
           lm.multiplyMatrices(m, off.makeTranslation(s, y + 0.05, -L)); this.carLights.setMatrixAt(nl, lm); this.carLights.setColorAt(nl++, tail);

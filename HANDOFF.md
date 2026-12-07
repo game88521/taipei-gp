@@ -1,3 +1,37 @@
+<!-- cedar-release-20261207 -->
+# 2026-12-07 Cedar 十二項改善發布
+
+作者：Rex <game88521@gmail.com>。使用者已明確授權「幫我上新版」。發布158個已驗證檔案至main與multiplayer-test，沿用 https://taipei-gp.vercel.app/、/multiplayer.html 與 wss://taipei-gp.onrender.com/ws。
+
+功能封版 f74a41b20e62，完整 fresh 119／119 suites PASS；781份產品／合約與506份測試來源逐檔核對。正式發布另於獨立副本設定正式WSS、離線建置及驗固定三基準54.425／162.0／175.7、aiHits0／8／5，四核心raw bytes保持；不改寫原功能證據。
+
+包含有限站間lease／epoch fencing、混合AI目錄、音效與導航配置減量、公平快照追趕、工具懶載、HUD與焦點、匿名五車復盤、TT固定條件訓練，及AI分權雙控、四人護送攻防、團隊共享定向、動態共乘派遣。
+
+實際commit、push及兩平台狀態以DCISI/taipei-cedar-release-*.json與TAIPEI_CEDAR_RELEASE.md為準；此前綴不宣稱部署成功。Render設定autoDeploy:false，必須核對新完整gitCommit與Cedar能力。保留ALLOWED_ORIGINS、兩個既有簽章金鑰與Redis私密設定；不讀印秘密、不建立付費資源。Cedar lease不可與不理解它的舊server混跑，持久環境須協調停止舊程序後切換；真Redis TIME／KEEPTTL／PTTL／多key EVAL與正式私密配置尚未驗證，參閱CEDAR_RECOVERY.md與CEDAR_REDIS_SETUP.md。未設Redis時明示volatile，沒有活車況跨程序恢復。
+
+只以公開部署中繼資料、靜態產物與health核部署，不在正式站試玩、開房或連WS。iPhone17／Safari／VoiceOver、外網真人及30分鐘熱電未驗。早期派對換場自動續接偶發失敗根因未明，後續原斷言fresh full及targeted均通過，保留於CEDAR_VALIDATION.md，不宣稱已定位修正。以下原HANDOFF bytes完整保留，歷史未提交／部署文字僅適用當時。
+
+---
+
+<!-- cedar-local-f74a41b20e62 -->
+# 2026-12-04 Cedar 十二項本機整合
+
+作者：Rex <game88521@gmail.com>。
+
+本機 build `f74a41b20e62`，基準 main `07f58cc437c163a6c6adc41b4aff78d1d51fdb78`。固定十二項定義見 `CEDAR_REQUIREMENTS.md`，逐項成果與待辦見 `CEDAR_PROGRESS.md`；完整 fresh **119／119 suites PASS**，詳見 `CEDAR_VALIDATION.md`／`.json`。沒有commit、push或部署；原正式網址仍需後續另行授權發布。
+
+- 1～4：站間有限lease／epoch fencing與崩潰恢復、本機故障驗證；混合AI篩選／介紹／返回；Traffic／音效／導航配置減量；靜動快照及GP多房公平追趕。
+- 5～8：可選工具懶載、原生檔案首點與取消重試；動態HUD／角色及焦點；五車匿名復盤；固定條件TT多次訓練與完整圈驗證。
+- 9～12：單人AI分權雙控、四人2v2護送攻防、團隊共享定向、單人／2～4人動態共乘派遣。均使用真城市道路、正式錢包／成績隔離，離房還車。
+
+四核心raw bytes未改，三基準保持54.425／162.0／175.7、aiHits0／8／5。只用本機4317及專用Chrome9338；不得把此桌面結果稱為手機或外網驗收。
+
+真 Redis Lua／供應商及正式私密配置、iPhone 17／Safari／VoiceOver、實體飛航PWA與長期儲存保留、外網真人及30分鐘熱／電量／真機FPS仍未驗證。桌面尺寸、Node採樣及HTTP替身不得代替這些項目。 私密配置只在控制台處理，保留兩個既有簽章金鑰；具體步驟見 `CEDAR_REDIS_SETUP.md`。真Redis與正式持久續局不得以本機JavaScript EVAL模型PASS冒充。
+
+外層交付工具保存逐檔備份／CAS、其他檔案／env／Git與舊HANDOFF，套用與原案離線build是否通過須讀DCISI的獨立delivery／Verify收據；本前綴不自行推定。手機最後依 `CEDAR_PHONE_TEST_PLAN.md` 驗收。以下原交接完整保留。
+
+---
+
 <!-- aster-release-20261202 -->
 # 2026-12-02 Aster 十二項優化與新玩法發布
 

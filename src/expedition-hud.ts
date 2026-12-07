@@ -1,5 +1,5 @@
 export const HUD_LAYOUT_KEY='taipei-gp-expedition-hud-v1';
-export const HUD_WIDGETS=['speed','timing','board','map','status','tyres'] as const;
+export const HUD_WIDGETS=['speed','timing','board','map','status','tyres','mission','practice','battle','rides','team-orienteer'] as const;
 export type HudWidget=typeof HUD_WIDGETS[number];
 export type HudProfile='main-mobile'|'main-desktop'|'multiplayer-mobile'|'multiplayer-desktop';
 export type HudPosition={x:number;y:number};
