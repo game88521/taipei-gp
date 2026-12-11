@@ -1,3 +1,4 @@
+import {dawnSendRaw} from './dawn-send.mjs';
 // Rex <game88521@gmail.com>. Fixed real-road regularity, authoritative FreeCar; no inter-car contact path.
 import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {SummitCityRaceService} from './summit-city-race-service.mjs';
@@ -13,7 +14,7 @@ const error=(code,message)=>Object.assign(Error(message),{code});
 const equal=(a,b)=>typeof a==='string'&&typeof b==='string'&&/^[a-f0-9]{64}$/.test(a)&&/^[a-f0-9]{64}$/.test(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 export class FrontierRallyService extends SummitCityRaceService{
  constructor(o={}){super({...o,maxRooms:o.maxRooms??2,maxClients:o.maxClients??24});this.closed=false;this.pendingAverage=36;this.routeDefinition=null;}
- send(c,m){try{if(c.ws.readyState!==1)return;const raw=JSON.stringify(m);if(c.ws.bufferedAmount+Buffer.byteLength(raw)>256*1024){c.ws.close(1013,'拉力連線過慢');return;}c.ws.send(raw);}catch{c.ws.terminate?.();}}
+ send(c,m){return dawnSendRaw(c.ws,JSON.stringify(m),256*1024,'拉力連線過慢',this.dawnNetwork);}
  accept(ws){
   if(this.closed||this.clients.size>=this.maxClients){ws.close(1013,'定速拉力連線已滿');return null;}
   const c={ws,room:null,player:null,window:this.now(),count:0,lastSeen:this.now(),alive:true};this.clients.add(c);this.send(c,{type:'hello',v:FRONTIER_RALLY_VERSION,features:{confirmation:true,resumeGraceMs:15000,watch:false,replay:false,coursePlan:AURORA_RALLY_VERSION,navigator:MERIDIAN_NAVIGATOR_VERSION}});

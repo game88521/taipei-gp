@@ -1,3 +1,4 @@
+import {dawnTask} from './dawn-task-probe';
 // Rex <game88521@gmail.com>. A separate manual-resume client; no local position, score or bank commands.
 import {CEDAR_TEAM_ORIENTEER_VERSION as V,parseCedarTeamRoom,cedarTeamCode,type CedarTeamRoom} from '../shared/cedar-team-orienteer';
 import {cedarObject,cedarExact,parseCedarControl,cedarIdle} from '../shared/cedar-city-games';
@@ -24,7 +25,7 @@ export class CedarTeamOrienteerClient{
  private async connect(){
   if(this.disposed)throw Error('團隊定向已關閉');if(this.status==='connected')return;this.disconnect(false);const generation=++this.generation;this.status='connecting';this.message='';this.changed();
   await new Promise<void>((resolve,reject)=>{this.hello={resolve,reject,timer:setTimeout(()=>this.fail('團隊定向握手逾時'),4000)};let socket:WebSocket;try{socket=this.factory(this.endpoint);}catch{this.fail('無法開啟團隊定向連線');return;}this.socket=socket;
-   socket.addEventListener('message',event=>{if(generation!==this.generation)return;try{if(typeof event.data!=='string'||event.data.length>65536)throw Error('團隊定向封包超限');this.receive(JSON.parse(event.data));}catch(error){this.fail(error instanceof Error?error.message:'團隊定向資料無效');}});
+   socket.addEventListener('message',event=>{if(generation!==this.generation)return;try{if(typeof event.data!=='string'||event.data.length>65536)throw Error('團隊定向封包超限');this.receive(dawnTask('network',()=>JSON.parse(event.data)));}catch(error){this.fail(error instanceof Error?error.message:'團隊定向資料無效');}});
    socket.addEventListener('close',()=>{if(generation!==this.generation)return;this.socket=null;this.status='closed';this.boundSeat();this.rejectPending('團隊定向連線已中斷');this.changed();});socket.addEventListener('error',()=>{if(generation===this.generation)this.fail('團隊定向連線失敗');});
   });
  }

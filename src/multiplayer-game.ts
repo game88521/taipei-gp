@@ -1,3 +1,4 @@
+import {setDawnTaskProbe} from './dawn-task-probe';
 import './multiplayer.css';
 import {writeAsterRecovery,readAsterRecovery,mountAsterRecovery} from './aster-recovery';
 import {mountCedarPerformance as mountExpeditionPerformance} from './cedar-lazy-tools';
@@ -585,18 +586,19 @@ try {
   };
   let previousAt = performance.now();
   scene.renderer.setAnimationLoop(() => {
+    const phaseCpu=expeditionPerformance.meter.phaseCpu;phaseCpu.startFrame(!document.hidden&&graphicsReady&&focused&&!!client?.room&&['countdown','racing'].includes(client.room.phase));
     const at = performance.now(),rawDelta=(at-previousAt)/1000,dt=Math.min(.1,rawDelta);previousAt=at;
     const drive = canDrive(), control = drive ? input.read() : { steer: 0, brake: true };
     const now = client?.serverNow() ?? Date.now();
     const room = client?.room;
     arenaPanel.sample('handbrake'in control&&!!control.handbrake,drive);
     const active = room?.phase === 'countdown' || room?.phase === 'racing';
-    if (performanceScale===null&&autoQuality.sample(dt, !!active && graphicsReady && focused && !document.hidden)) applyQuality();
-    if(performanceScale===null&&expeditionResolution.sample(rawDelta,autoQuality.mode==='auto'&&!!active&&graphicsReady&&focused&&!document.hidden))scene?.setRenderScale(expeditionResolution.scale);
+    if (performanceScale===null&&autoQuality.sample(rawDelta, !!active && graphicsReady && focused && !document.hidden, renderLimit)) applyQuality();
+    if(performanceScale===null&&expeditionResolution.sample(rawDelta,autoQuality.mode==='auto'&&!!active&&graphicsReady&&focused&&!document.hidden,renderLimit))scene?.setRenderScale(expeditionResolution.scale);
     const draw = !document.hidden && renderPacer.due(at, active ? renderLimit : 10);
     renderElapsed += dt;
     // 預測、碰撞校正每次動畫回呼都推進；只節流繪圖及HUD。
-    scene?.frame(dt, now, control.steer, control.brake, drive, draw, renderElapsed);
+    phaseCpu.measure('presentation',()=>scene?.frame(dt, now, control.steer, control.brake, drive, draw, renderElapsed));
     if (draw) {
       renderPrismPanels();
       expeditionHud.focus.update(!!active&&graphicsReady&&focused&&!document.hidden,scene?.car.v??0);
@@ -614,6 +616,7 @@ try {
     }
     if(scene)expeditionPerformance.sample(rawDelta,scene.lastRenderCpuMs!==null,document.hidden?'hidden':!active?'menu':!graphicsReady||!focused||scene.contextLost?'inactive':true,scene.renderer.info,scene.lastRenderCpuMs===null?{}:{renderCpuMs:scene.lastRenderCpuMs});
     if (soundEnabled) sound.engine(.15 + .7 * Math.min(1, (scene?.car.v ?? 0) / 85), control.brake ? .1 : 1, drive);
+    phaseCpu.finishFrame();
   });
   synchronizeMap();
   renderUi();
@@ -630,5 +633,10 @@ try {
 
 // 本機隔離瀏覽器測試可讀真實client／物理狀態，沒有新增伺服器作弊操作。
 const replayPanel=mountMultiplayerReplay(()=>client);
+if(new URLSearchParams(location.search).get('replay')==='1'){void(async()=>{const bridge=await import('./dawn-replay-transfer');let storage:Storage|null=null;try{storage=sessionStorage;}catch{}const record=bridge.takeDawnRacingReplay(storage);if(record)await replayPanel.select(record);else{const panel=document.getElementById('mp-replay-library') as HTMLDetailsElement|null;if(panel)panel.open=true;}})();}
+
 mountAsterRecovery(readAsterRecovery(location.pathname),()=>{notice='請按「恢復房間」確認原房，或從系列賽／站間續局面板選擇已保存摘要。';renderUi();$('mp-restore').focus();});
 (window as unknown as { __mp: unknown }).__mp = { client, get scene() { return scene; }, get ready() { return graphicsReady; }, input, replay:replayPanel,expeditionHud,expeditionPerformance,expeditionResolution,prismUi:{get work(){return{...prismUiWork};},get dispatch(){return{...prismUiDispatch.stats};},get storage(){return{...client?.prismPerformance,...evolutionPanel.prismPerformance};}} };
+
+const removeDawnTaskProbe=setDawnTaskProbe((kind,work)=>expeditionPerformance.meter.phaseCpu.measureTask(kind,!document.hidden&&(client?.room?.phase==='racing'),work));
+addEventListener('pagehide',removeDawnTaskProbe,{once:true});

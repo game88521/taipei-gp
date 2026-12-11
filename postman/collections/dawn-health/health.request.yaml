@@ -1,0 +1,71 @@
+$kind: http-request
+name: 本機 Dawn health 相容性
+method: GET
+url: "{{base_url}}/health"
+order: 1000
+headers:
+  Accept: application/json
+settings:
+  followRedirects: false
+  disableCookies: true
+  maxResponseSize: 2097152
+scripts:
+  - type: beforeRequest
+    language: text/javascript
+    code: |
+      const base = String(pm.variables.get('base_url'));
+      if (!/^http:\/\/(127\.0\.0\.1|localhost):[0-9]+$/.test(base)) {
+        throw new Error('Dawn checks only permit loopback HTTP');
+      }
+  - type: afterResponse
+    language: text/javascript
+    code: |
+      const h = pm.response.json();
+      pm.test('HTTP 200 JSON', () => { pm.response.to.have.status(200); pm.expect(h.status).to.eql('ok'); });
+      pm.test('No-store and nosniff', () => {
+        pm.expect(pm.response.headers.get('Cache-Control')).to.eql('no-store');
+        pm.expect(pm.response.headers.get('X-Content-Type-Options')).to.eql('nosniff');
+      });
+      pm.test('Full Git SHA or explicit null', () => { pm.expect(h.gitCommit === null || /^[a-f0-9]{40}$/.test(h.gitCommit)).to.eql(true); });
+      pm.test('Legacy Cedar capabilities remain', () => {
+        pm.expect(h.cedar.escortVersion).to.eql('cedar-escort-versus-v1');
+        pm.expect(h.cedar.teamOrienteerVersion).to.eql('cedar-team-orienteer-v1');
+        pm.expect(h.cedar.ridesVersion).to.eql('cedar-rides-dispatch-v1');
+        pm.expect(h.continuation.stationOnly).to.eql(true);
+        pm.expect(h.continuation.liveRacePersistence).to.eql(false);
+      });
+      pm.test('Persistence mode remains explicit', () => {
+        pm.expect(['volatile','redis-rest']).to.include(h.checkpointPersistence.mode);
+        pm.expect(h.checkpointPersistence.persistent).to.eql(h.checkpointPersistence.mode === 'redis-rest');
+      });
+      pm.test('Bounded process budget declaration', () => {
+        pm.expect(h.dawn.runtime.version).to.eql('dawn-process-budget-v1');
+        pm.expect(h.dawn.runtime.limits.maxSteps).to.be.within(1,300);
+        pm.expect(h.dawn.runtime.limits.milliseconds).to.be.above(0);
+      });
+      pm.test('All three new mode versions', () => {
+        pm.expect(h.dawn.hideVersion).to.eql('dawn-hide-v1');
+        pm.expect(h.dawn.puzzleVersion).to.eql('dawn-puzzle-v1');
+        pm.expect(h.dawn.ballVersion).to.eql('dawn-ball-v1');
+        pm.expect(h.dawn.ballReplayVersion).to.eql('dawn-ball-replay-v1');
+      });
+      pm.test('Runtime and transport cover all mode services', () => {
+        for (const name of ['gp','city','dawnHide','dawnPuzzle','dawnBall']) {
+          pm.expect(h.dawn.runtime.services.some(s => s.name === name)).to.eql(true);
+          pm.expect(h.dawn.transport).to.have.property(name);
+        }
+      });
+      pm.test('Only bounded counts in public game summaries', () => {
+        for (const mode of ['hide','puzzle','ball']) {
+          const summary = h.dawn.games[mode];
+          pm.expect(Object.keys(summary).sort()).to.eql(['connections','rooms']);
+          pm.expect(summary.rooms).to.be.at.least(0);
+          pm.expect(summary.connections).to.be.at.least(0);
+        }
+      });
+      pm.test('No private gameplay payload in health', () => {
+        const keys = new Set();
+        const visit = v => { if (!v || typeof v !== 'object') return; for (const [k,x] of Object.entries(v)) { keys.add(k); visit(x); } };
+        visit(h);
+        for (const key of ['token','resumeToken','actors','pose','players','lineage','code']) pm.expect(keys.has(key), key).to.eql(false);
+      });

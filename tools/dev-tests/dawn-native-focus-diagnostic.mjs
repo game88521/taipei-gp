@@ -1,0 +1,19 @@
+// Actual Chrome visibility transitions on owned blank tabs. No app, WS service or GPU scene.
+import assert from 'node:assert/strict';
+import {writeFile} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import {setTimeout as delay} from 'node:timers/promises';
+import {CdpConnection,focus} from './multiplayer-ui-cdp.mjs';
+import {startAudit,finishAudit} from './summit-workshop-audit.mjs';
+const root=fileURLToPath(new URL('../../',import.meta.url)),report={...await startAudit(root,new URL(import.meta.url),['tools/dev-tests/multiplayer-ui-cdp.mjs']),exceptions:[],cases:[],localOnly:true,realPhoneUsed:false,appLoaded:false,limitations:['Blank-tab native focus diagnostic only; production replay pause is validated separately by dawn-games-browser.']},contexts=[],pages=[];
+let browser,fatal;
+const sample=p=>p.evaluate('({focused:document.hasFocus(),hidden:document.hidden,visibility:document.visibilityState,events:__dawnFocusRows})');
+try{
+ const meta=await(await fetch('http://127.0.0.1:'+(process.env.GP_MULTIPLAYER_CDP_PORT??9338)+'/json/version')).json();browser=new CdpConnection(meta.webSocketDebuggerUrl,'dawn-native-focus',report);
+ async function tab(context,label){const {targetId}=await browser.send('Target.createTarget',{url:'about:blank',browserContextId:context});const p=new CdpConnection(meta.webSocketDebuggerUrl.replace(/\/devtools\/browser\/.+$/,'/devtools/page/'+targetId),label,report);pages.push(p);await p.send('Runtime.enable');await p.evaluate('(()=>{window.__dawnFocusRows=[];for(const type of ["focus","blur","visibilitychange"])addEventListener(type,()=>__dawnFocusRows.push({type,at:performance.now(),focused:document.hasFocus(),hidden:document.hidden,visibility:document.visibilityState}));})()');return{p,targetId};}
+ for(let i=0;i<2;i++)contexts.push((await browser.send('Target.createBrowserContext')).browserContextId);
+ const a=await tab(contexts[0],'native-focus-a'),b=await tab(contexts[1],'native-focus-b');await focus(a.p);await focus(b.p);await delay(100);report.crossContext={a:await sample(a.p),b:await sample(b.p)};
+ const cover=await tab(contexts[0],'native-focus-cover');await browser.send('Target.activateTarget',{targetId:cover.targetId});await a.p.until('document.hidden||!document.hasFocus()');report.sameContextCovered={a:await sample(a.p),cover:await sample(cover.p)};assert.ok(report.sameContextCovered.a.hidden||!report.sameContextCovered.a.focused);assert.ok(report.sameContextCovered.a.events.some(e=>e.type==='blur'||e.type==='visibilitychange'));
+ await browser.send('Target.activateTarget',{targetId:a.targetId});await focus(a.p);await a.p.until('!document.hidden&&document.hasFocus()');report.restored=await sample(a.p);report.cases.push({name:'native same-context tab activation really backgrounds and restores original page',status:'PASS'});
+}catch(error){fatal=error;report.cases.push({name:'native focus transition',status:'FAIL',error:String(error.stack)});}
+finally{for(const browserContextId of contexts)await browser?.send('Target.disposeBrowserContext',{browserContextId}).catch(error=>report.cleanupError=String(error));for(const p of pages)p.close();browser?.close();await finishAudit(root,new URL(import.meta.url),report);report.summary={PASS:report.cases.filter(c=>c.status==='PASS').length,FAIL:report.cases.filter(c=>c.status==='FAIL').length};report.status=!fatal&&!report.cleanupError&&!report.exceptions.length&&report.sourceUnchangedDuringTests&&report.scriptUnchangedDuringTests?'PASS':'FAIL';const evidence='dawn-native-focus-'+Date.now()+'.json';await writeFile(new URL(evidence,import.meta.url),JSON.stringify(report,null,2)+'\n',{flag:'wx'});console.log(JSON.stringify({status:report.status,...report.summary,evidence,crossContext:report.crossContext,sameContextCovered:report.sameContextCovered,restored:report.restored}));if(report.status!=='PASS')process.exitCode=1;}

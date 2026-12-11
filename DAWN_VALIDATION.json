@@ -1,0 +1,14 @@
+{
+    "schema":  2,
+    "kind":  "dawn-validation-coverage",
+    "build":  "42c66543e87c",
+    "suiteCount":  140,
+    "primary":  {
+                    "path":  "tools/dev-tests/dawn-validation-1796960743046-6bdee824/report.json",
+                    "sha256":  "d51ae54af5c7d2631fe12daffa52535c4901d8236e401f8a5ecfd44376513f71"
+                },
+    "retest":  {
+                   "path":  "tools/dev-tests/dawn-validation-1796967560904-2ee490ce/report.json",
+                   "sha256":  "885c1e3721ea864c5ddf776852621d9e390c298bf15b773115b0cf6227beacb6"
+               }
+}

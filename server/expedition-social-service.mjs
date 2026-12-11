@@ -1,3 +1,5 @@
+import {dawnSendRaw} from './dawn-send.mjs';
+import {dawnStep,dawnRooms,dawnDrained} from './dawn-runtime-budget.mjs';
 import {dispatchCheckpointMessage,checkpointRoomCount} from './aster-checkpoint-ledger.mjs';
 import {cedarRoomAllowed,consumeCedarRoom} from './cedar-checkpoint-recovery.mjs';
 import {clearAsterPlanVotes} from './aster-party-plan.mjs';
@@ -44,7 +46,7 @@ const pose=c=>({x:c.x,z:c.z,y:c.y,h:angle(c.h),vx:c.vx,vz:c.vz,w:c.w,vy:c.vy,ste
 export class ExpeditionSocialService {
   constructor(o={}){this.now=o.now??Date.now;this.checkpoints=o.checkpoints??new MeridianCheckpoints({now:this.now});this.worldFactory=o.worldFactory??realCityWorld;this.worldRef=null;this.rooms=new Map();this.clients=new Set();this.maxRooms=o.maxRooms??3;this.maxClients=o.maxClients??48;this.closed=false;}
   world(){return this.worldRef??=this.worldFactory();}
-  send(c,m,prepared){try{if(c.ws.readyState===1&&c.ws.bufferedAmount<262144)c.ws.send(prepared?.raw??JSON.stringify(m));else if(c.ws.bufferedAmount>=262144)c.ws.close(1013,'城市社交連線過慢');}catch{c.ws.terminate?.();}}
+  send(c,m,prepared){return dawnSendRaw(c.ws,prepared??JSON.stringify(m),262144,'城市社交連線過慢',this.dawnNetwork);}
   accept(ws){
     if(this.closed||this.clients.size>=this.maxClients){ws.close(1013,'城市社交連線已滿');return null;}
     const c={ws,room:null,player:null,observer:false,followSlot:0,lastWatchAt:-Infinity,alive:true,window:this.now(),count:0};this.clients.add(c);this.send(c,{type:'hello',v:SOCIAL_VERSION,capabilities:{asterPlanVersion:ASTER_PARTY_PLAN_VERSION,asterMixedVersion:ASTER_MIXED_VERSION,pulseAiVersion:PULSE_CTF_AI_VERSION,pulsePartyVersion:PULSE_PARTY_VERSION,teamSignalVersion:PULSE_TEAM_VERSION,cityWatchVersion:SOCIAL_WATCH_VERSION,cityReplayVersion:CITY_REPLAY_VERSION,autoResumeVersion:SOCIAL_AUTO_RESUME_VERSION,convoyVersion:CONVOY_VERSION,crownVersion:CROWN_VERSION,ctfVersion:CTF_VERSION,ctfPracticeVersion:CTF_PRACTICE_VERSION,ctfReplayVersion:CTF_REPLAY_VERSION,controlVersion:CONTROL_VERSION,orienteerVersion:ORIENTEER_VERSION,dispatchVersion:DISPATCH_VERSION,partyVersion:PARTY_VERSION,rotationVersion:MERIDIAN_ROTATION_VERSION,checkpointVersion:MERIDIAN_CHECKPOINT_VERSION}});
@@ -266,7 +268,7 @@ export class ExpeditionSocialService {
     if(r.phase==='running')this.record(r,at);
   }
   tick(now=this.now()){
-    for(const r of this.rooms.values()){
+    for(const r of dawnRooms(this)){
       if(!cedarRoomAllowed(this,r))continue;
       if(rotationPause(this,r,now))continue;
       r.marks=r.marks.filter(m=>m.expiresAt>now);
@@ -285,9 +287,9 @@ export class ExpeditionSocialService {
         if(r.mode==='tandem'&&[...r.players.values()].some(p=>!p.client)){this.finish(r,'left',now);continue;}
         if(r.mode==='chase'&&![...r.players.values()].some(p=>p.role==='pursuer'&&!p.outcome)){this.finish(r,'left',now);continue;}
         if(now-r.simAt>1000){this.finish(r,'server-stall',now);continue;}
-        let n=0;while(n++<12&&r.simAt+1000/60<=Math.min(now,r.endsAt)+.0001&&r.phase==='running'){r.simAt+=1000/60;this.simulate(r,r.simAt);}
+        let n=0;while(n++<12&&r.simAt+1000/60<=Math.min(now,r.endsAt)+.0001&&r.phase==='running'){if(!dawnStep(this,()=>{r.simAt+=1000/60;this.simulate(r,r.simAt);}))break;}
         // Crown scoring is authoritative dt: drain a sub-second backlog instead of dropping its final held time.
-        if(r.phase==='running'&&(r.crown||r.ctf||r.control||r.orienteer||r.dispatch?r.simAt>=r.endsAt-.001:now>=r.endsAt)){
+        if(r.phase==='running'&&dawnDrained(this,r,r.endsAt)&&(r.crown||r.ctf||r.control||r.orienteer||r.dispatch?r.simAt>=r.endsAt-.001:now>=r.endsAt)){
           if(r.mode==='tandem'&&(r.rotation?rotationEndHeat(r):r.leg===0)){if(r.rotation)r.rotation.cursor++;r.leg=r.rotation?r.rotation.cursor%2:1;r.phase='countdown';r.startAt=now+3000;r.endsAt=r.startAt+60000;r.simAt=r.startAt;this.assign(r);for(const p of r.players.values()){p.combo=0;this.place(r,p);}r.recorder.event(now,'round');this.record(r,now);this.broadcast(r,now);}
           else{if(r.mode==='chase')for(const p of r.players.values())if(p.role==='runner'&&!p.outcome)p.outcome='escaped';this.finish(r,r.mode==='tandem'||r.crown||r.ctf||r.control||r.orienteer||r.dispatch?'complete':'timeout',now);}
         }

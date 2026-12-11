@@ -1,3 +1,5 @@
+import {dawnSendRaw} from './dawn-send.mjs';
+import {dawnStep,dawnRooms,dawnDrained} from './dawn-runtime-budget.mjs';
 // Rex <game88521@gmail.com>. All movement, shared controls and progress are server owned.
 import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {ASTER_GAMES_VERSION as V,ASTER_GAMES_REPLAY_VERSION,ASTER_GAMES_GRACE_MS,ASTER_GAMES_DURATION_MS,parseAsterGameInput,asterGameNeutral,asterGamesCode,validAsterGamePose} from '../shared/aster-games.ts';
@@ -29,7 +31,7 @@ export function asterGamesCourse(roads){
 export class AsterGamesService{
  constructor(o={}){this.now=o.now??Date.now;this.worldFactory=o.worldFactory??realCityWorld;this.worldRef=null;this.rooms=new Map();this.clients=new Set();this.maxRooms=o.maxRooms??2;this.maxClients=o.maxClients??24;this.closed=false;this.cedarTransport=new CedarTransportMetrics();this.cedarAckDelay=new CedarDelayWindow();}
  world(){return this.worldRef??=this.worldFactory();}
- send(c,m,prepared){try{if(c.ws.readyState!==1)return false;const wire=prepared??prepareOrbitMessage(m);if(c.ws.bufferedAmount+wire.bytes>262144){c.ws.close(1013,'連線過慢');return false;}c.ws.send(wire.raw);return true;}catch{c.ws.terminate?.();return false;}}
+ send(c,m,prepared){return dawnSendRaw(c.ws,prepared??prepareOrbitMessage(m),262144,'連線過慢',this.dawnNetwork);}
  accept(ws){if(this.closed||this.clients.size>=this.maxClients){ws.close(1013,'合作服務已滿');return null;}const c={ws,room:null,player:null,alive:true,window:this.now(),count:0};this.clients.add(c);this.send(c,{type:'hello',v:V,replayVersion:ASTER_GAMES_REPLAY_VERSION,cedarReplayVersion:CEDAR_ASTER_REPLAY_VERSION,cedarStateVersion:CEDAR_STATE_VERSION});ws.on('pong',()=>c.alive=true);ws.on('message',bytes=>{if(this.closed||!this.clients.has(c))return;const now=this.now();if(now-c.window>=1000){c.window=now;c.count=0;}if(++c.count>90||bytes.length>4096){ws.close(1008,'合作訊息超限');return;}try{const m=JSON.parse(String(bytes));if(!m||typeof m!=='object'||Array.isArray(m)||typeof m.type!=='string')throw Error('訊息格式無效');this.receive(c,m,now);}catch(e){this.send(c,{type:'error',message:String(e.message).slice(0,120)});}});ws.on('close',()=>this.drop(c));ws.on('error',()=>this.drop(c));return c;}
  gate(c,m,fields){const r=c.room,p=c.player;if(!r||!p||p.client!==c||!exact(m,'type,v,code,runId,revision,epoch'+(fields?','+fields:''))||m.v!==V||m.code!==r.code||m.runId!==r.runId||m.revision!==r.revision||m.epoch!==p.epoch)throw Error('房間、角色或操控版本已更新');return[r,p];}
  receive(c,m,now=this.now()){
@@ -130,14 +132,14 @@ export class AsterGamesService{
   this.record(r,at);
  }
  tick(now=this.now()){
-  for(const r of this.rooms.values()){
+  for(const r of dawnRooms(this)){
    const players=[...r.players.values()];if(players.every(p=>!p.client&&(p.departed||p.disconnectedAt!==null&&now-p.disconnectedAt>ASTER_GAMES_GRACE_MS))||now-r.updatedAt>20*60000){for(const p of players)if(p.client){this.send(p.client,{type:'expired'});p.client.room=p.client.player=null;}this.rooms.delete(r.code);continue;}
    for(const p of players)if(!p.client&&p.disconnectedAt!==null&&now-p.disconnectedAt>ASTER_GAMES_GRACE_MS){if(!['lobby','finished'].includes(r.phase))this.finish(r,'disconnected',now);else if(r.phase==='lobby'){r.players.delete(p.id);r.revision++;if(r.hostId===p.id)r.hostId=r.players.keys().next().value;for(const q of r.players.values())q.ready=q.confirmed=false;this.place(r);}}
    if(['countdown','running'].includes(r.phase)&&players.some(p=>now-p.lastInputAt>1200))this.pause(r,now);
    if(r.phase==='paused'&&now>=r.pauseUntil){this.finish(r,'disconnected',Math.min(now,r.pauseUntil));continue;}
    if(r.phase==='countdown'&&now>=r.startAt){r.phase='running';r.pendingPhase='running';r.simAt=now;r.segmentStart=now-r.segmentElapsed;}
-   if(!['lobby','finished'].includes(r.phase)&&r.endsAt!==null&&now>=r.endsAt){this.finish(r,'timeout',Math.min(now,r.endsAt));continue;}
-   if(r.phase==='running'){if(now-r.simAt>1000){this.finish(r,'simulation',now);continue;}let steps=0;while(r.phase==='running'&&r.simAt+1000/60<=now+.0001&&steps++<16){r.simAt+=1000/60;this.simulate(r,r.simAt);}}
+   if(!['lobby','finished'].includes(r.phase)&&r.endsAt!==null&&now>=r.endsAt&&(r.phase!=='running'||dawnDrained(this,r,r.endsAt))){this.finish(r,'timeout',Math.min(now,r.endsAt));continue;}
+   if(r.phase==='running'){if(now-r.simAt>1000){this.finish(r,'simulation',now);continue;}let steps=0;while(r.phase==='running'&&r.simAt+1000/60<=Math.min(now,this.dawnManaged?(r.endsAt??now):now)+.0001&&steps++<16){if(!dawnStep(this,()=>{r.simAt+=1000/60;this.simulate(r,r.simAt);}))break;}}
    else for(const a of r.actors)brake(a.car);
    if(now-r.lastBroadcast>=100)this.broadcast(r,now);
   }

@@ -1,0 +1,15 @@
+import {SummitLazy} from './summit-lazy';
+import {finishBeaconModeLaunch} from './beacon-mode-launch';
+import type {DawnGamesUiOptions} from './dawn-games-ui';
+type Instance=ReturnType<typeof import('./dawn-games-ui').mountDawnHide>;
+/** Both selection and file import can mount lazily. Import never invokes the room-settings opener. */
+function lazy(mode:'hide'|'puzzle'|'ball',text:string,hooks:DawnGamesUiOptions):Instance{
+ let mounted:Instance|null=null,disposed=false;const loader=new SummitLazy(()=>import('./dawn-games-ui')),button=document.createElement('button'),cancel=document.createElement('button');button.id='btn-dawn-'+mode;button.type=cancel.type='button';button.className=cancel.className='ghost-btn';button.textContent=text;button.hidden=!hooks.isCity;cancel.textContent='取消載入';cancel.hidden=true;hooks.host.append(button,cancel);
+ const refresh=()=>{button.disabled=loader.loading;button.setAttribute('aria-busy',String(loader.loading));cancel.hidden=!loader.loading;};
+ async function call(method:'open'|'openReplay',value?:unknown){if(disposed||loader.loading)return false;let result=false;const pending=loader.open(async module=>{if(disposed)return;if(!mounted){mounted=(mode==='hide'?module.mountDawnHide:mode==='puzzle'?module.mountDawnPuzzle:module.mountDawnBall)(hooks);button.remove();cancel.remove();}result=method==='openReplay'?await mounted.openReplay(value):mounted.open();});refresh();const current=await pending;refresh();if(loader.error&&!disposed)hooks.notify('玩法載入失敗：'+loader.error+'，可重試。');return current&&result;}
+ const stop=()=>{loader.cancel();mounted?.stop();refresh();};cancel.onclick=()=>{stop();button.focus();};button.onclick=()=>{const id=button.dataset.beaconLaunchId;void call('open').then(opened=>finishBeaconModeLaunch(button,id,opened));};button.addEventListener('beacon-mode-cancel',stop);
+ return new Proxy({} as Instance,{get(_target,key){if(key==='then')return undefined;if(key==='open')return()=>call('open');if(key==='openReplay')return(value:unknown)=>call('openReplay',value);if(key==='lazyMetrics')return{attempts:loader.attempts,downloadMs:loader.downloadMs,mounted:!!mounted,loading:loader.loading};if(key==='busy')return loader.loading||!!mounted?.busy;if(['stop','leave','close','dispose'].includes(String(key)))return()=>{loader.cancel();refresh();if(key==='dispose'){disposed=true;button.remove();cancel.remove();return mounted?.dispose();}if(key==='close')return mounted?.close()??false;return mounted?.stop();};if(mounted){const value=Reflect.get(mounted,key);return typeof value==='function'?value.bind(mounted):value;}if(['step','frame'].includes(String(key)))return()=>{};if(key==='navInfo')return()=>null;if(key==='mode')return'dawn-'+mode;if(key==='client')return null;return false;}});
+}
+export const mountDawnHide=(hooks:DawnGamesUiOptions)=>lazy('hide','車輛躲藏搜尋',hooks);
+export const mountDawnPuzzle=(hooks:DawnGamesUiOptions)=>lazy('puzzle','雙車機關合作',hooks);
+export const mountDawnBall=(hooks:DawnGamesUiOptions)=>lazy('ball','車球競賽',hooks);

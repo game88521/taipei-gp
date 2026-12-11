@@ -1,3 +1,4 @@
+import {dawnStep,dawnDrained} from './dawn-runtime-budget.mjs';
 // Rex <game88521@gmail.com>. One real car and one roadbook operator; no second physics update.
 import {MERIDIAN_NAVIGATOR_VERSION,NAVIGATOR_CALLS} from '../shared/meridian-navigator.ts';
 import {FreeCar} from './summit-city-physics.mjs';
@@ -19,7 +20,7 @@ export function navigatorTick(s,r,now){const nav=r.navigator;if(!nav)return;cons
   if(missing){if(!nav.paused){nav.paused=true;nav.pausedUntil=Math.min(now+15000,...all.filter(p=>!p.client||p.needsConfirm).map(p=>p.resumeExpiresAt??p.disconnectedAt+15000));}r.startAt+=delta;r.deadlineAt+=delta;r.simAt=now;stop(r);if(now>=nav.pausedUntil){finish(s,r,'crew-disconnected','領航搭檔未在15秒原席期限內恢復，本場共同DNF',now);return;}if(now-r.lastBroadcast>=50)s.broadcast(r,now);return;}
   if(nav.paused){r.startAt+=delta;r.deadlineAt+=delta;r.simAt=now;nav.paused=false;nav.pausedUntil=null;stop(r);s.broadcast(r,now);return;}
   if(r.phase==='countdown'&&now>=r.startAt){r.phase='racing';r.simAt=r.startAt;s.broadcast(r,now);}
-  if(r.phase==='racing'){if(now-r.simAt>1000){finish(s,r,'server-stall','伺服器模擬中斷，本場共同取消',now);return;}let steps=0;while(steps++<12&&r.simAt+1000/60<=Math.min(now,r.deadlineAt)+.0001&&r.phase==='racing'){r.simAt+=1000/60;navigatorSimulate(s,r,r.simAt);}if(r.phase!=='racing')return;const d=driver(r);if(d.finishMs!==null){finish(s,r,'complete','',now);return;}if(now>=r.deadlineAt){finish(s,r,'timeout','共用車未在10分鐘內完成，本場共同DNF',now);return;}}
+  if(r.phase==='racing'){if(now-r.simAt>1000){finish(s,r,'server-stall','伺服器模擬中斷，本場共同取消',now);return;}let steps=0;while(steps++<12&&r.simAt+1000/60<=Math.min(now,r.deadlineAt)+.0001&&r.phase==='racing'){if(!dawnStep(s,()=>{r.simAt+=1000/60;navigatorSimulate(s,r,r.simAt);}))break;}if(r.phase!=='racing')return;const d=driver(r);if(d.finishMs!==null){finish(s,r,'complete','',now);return;}if(now>=r.deadlineAt&&dawnDrained(s,r,r.deadlineAt)){finish(s,r,'timeout','共用車未在10分鐘內完成，本場共同DNF',now);return;}}
  }else if(r.phase==='lobby'){for(const p of [...r.players.values()])if(!p.client&&p.disconnectedAt&&now>=(p.resumeExpiresAt??p.disconnectedAt+15000)){r.players.delete(p.id);r.revision++;for(const q of r.players.values())q.ready=false;}}
  if(!r.players.size||[...r.players.values()].every(p=>!p.client&&p.disconnectedAt&&now>p.disconnectedAt+15000)){s.rooms.delete(r.code);return;}if(!r.players.has(r.hostId))r.hostId=r.players.keys().next().value;
  if(now-r.lastBroadcast>=50)s.broadcast(r,now,true);if(now-r.updatedAt>1800000){for(const p of r.players.values())if(p.client){s.send(p.client,{type:'expired',message:'領航拉力房已到期'});p.client.room=p.client.player=null;}s.rooms.delete(r.code);}

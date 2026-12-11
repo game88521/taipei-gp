@@ -1,5 +1,7 @@
 import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {prepareOrbitMessage} from './orbit-broadcast.mjs';
+import {dawnStep,dawnRooms} from './dawn-runtime-budget.mjs';
+import {dawnSendRaw} from './dawn-send.mjs';
 import {readFileSync} from 'node:fs';
 import {FreeCar,ROAD_Y,createCityRaceWorld,decodeWorkshop,streetContact} from './summit-city-physics.mjs';
 import {CITY_RACE_VERSION,cityRaceCode,cityRaceLaps} from '../shared/summit-city-race.ts';
@@ -11,7 +13,7 @@ const pose=c=>({x:c.x,z:c.z,y:c.y,h:Math.atan2(Math.sin(c.h),Math.cos(c.h)),vx:c
 export class SummitCityRaceService {
   constructor(options={}){this.now=options.now??Date.now;this.worldFactory=options.worldFactory??realCityWorld;this.rooms=new Map();this.clients=new Set();this.maxClients=options.maxClients??48;this.maxRooms=options.maxRooms??12;this.worldRef=null;}
   world(){return this.worldRef??=this.worldFactory();}
-  send(c,m,prepared){if(c.ws.readyState===1&&c.ws.bufferedAmount<1024*1024)c.ws.send(prepared?.raw??JSON.stringify(m));else if(c.ws.bufferedAmount>=1024*1024)c.ws.close(1013,'城市競速連線過慢');}
+  send(c,m,prepared){return dawnSendRaw(c.ws,prepared??JSON.stringify(m),1024*1024,'城市競速連線過慢',this.dawnNetwork);}
   error(c,text,request){this.send(c,{type:'error',message:text,request});}
   accept(ws){const c={ws,room:null,player:null,window:this.now(),count:0,lastSeen:this.now(),alive:true};this.clients.add(c);this.send(c,{type:'hello',v:CITY_RACE_VERSION});ws.on('pong',()=>c.alive=true);ws.on('message',raw=>{const now=this.now();if(now-c.window>=1000){c.window=now;c.count=0;}if(++c.count>90||raw.length>8192){ws.close(1008,'城市競速訊息超限');return;}let m;try{m=JSON.parse(String(raw));}catch{return this.error(c,'訊息格式無效');}if(!obj(m)||typeof m.type!=='string')return this.error(c,'訊息格式無效');c.lastSeen=now;try{this.receive(c,m,now);}catch(e){this.error(c,e.message,m.request);}});ws.on('close',()=>this.drop(c));return c;}
   receive(c,m,now){
@@ -40,7 +42,7 @@ export class SummitCityRaceService {
       this.recover(r,p,now);this.broadcast(r,now);return;
     }
     if(m.type==='input'){
-      if(r.phase!=='racing'||p.finishMs!==null||p.dnf)return;if(m.matchId!==r.matchId||m.revision!==r.revision||m.motionRevision!==p.motionRevision||!Number.isSafeInteger(m.seq)||m.seq<=p.received||m.seq>p.received+10000||!finite(m.steer)||Math.abs(m.steer)>1||typeof m.throttle!=='boolean'||typeof m.brake!=='boolean'||typeof m.handbrake!=='boolean')throw Error('駕駛輸入或場次無效');
+      if(r.phase!=='racing'||now>=r.deadlineAt||p.finishMs!==null||p.dnf)return;if(m.matchId!==r.matchId||m.revision!==r.revision||m.motionRevision!==p.motionRevision||!Number.isSafeInteger(m.seq)||m.seq<=p.received||m.seq>p.received+10000||!finite(m.steer)||Math.abs(m.steer)>1||typeof m.throttle!=='boolean'||typeof m.brake!=='boolean'||typeof m.handbrake!=='boolean')throw Error('駕駛輸入或場次無效');
       if(Object.keys(m).some(k=>!['type','matchId','revision','motionRevision','seq','steer','throttle','brake','handbrake','active'].includes(k))||m.active!==undefined&&typeof m.active!=='boolean')throw Error('競速只接受操控輸入，不接受車況或位置');const input={seq:m.seq,steer:m.steer,throttle:m.throttle,brake:m.brake,handbrake:m.handbrake,active:m.active!==false};if(!input.active){p.queue=[];p.input=idle();}if(p.queue.length>=12)throw Error('城市操控佇列已滿');p.queue.push(input);p.received=m.seq;p.lastInputAt=now;return;
     }
     if(m.type==='ready'){
@@ -81,7 +83,7 @@ export class SummitCityRaceService {
     for(const [p,old]of origins)this.progress(r,p,old,at);
   }
   tick(now=this.now()){
-    for(const r of this.rooms.values()){
+    for(const r of dawnRooms(this)){
       if(this.skipBaseTick?.(r,now))continue;
       for(const p of [...r.players.values()])if(!p.client&&p.disconnectedAt&&now-p.disconnectedAt>15000){if(r.phase==='racing'||r.phase==='results'&&r.matchId){if(p.finishMs===null)p.dnf??='斷線超過15秒';}else{r.players.delete(p.id);r.revision++;for(const q of r.players.values())q.ready=false;}}
       if(!r.players.size){this.rooms.delete(r.code);continue;}if(!r.players.has(r.hostId)||!r.players.get(r.hostId).client)r.hostId=[...r.players.values()].find(p=>p.client)?.id??r.players.keys().next().value;
@@ -92,8 +94,10 @@ export class SummitCityRaceService {
       if(r.phase==='countdown'&&now>=r.startAt){r.phase='racing';r.simAt=r.startAt;this.broadcast(r,now);}
       if(r.phase==='racing'){
         if(now-r.simAt>1000){for(const p of r.players.values())if(p.finishMs===null)p.dnf??='伺服器模擬中斷';}
-        else {let steps=0;while(steps++<12&&r.simAt+1000/60<=Math.min(now,r.deadlineAt)+.0001){r.simAt+=1000/60;this.simulate(r,r.simAt);}}
-        if(now>=r.deadlineAt)for(const p of r.players.values())if(p.finishMs===null)p.dnf??='比賽時間已到';
+        else {let steps=0;while(steps<12&&r.simAt+1000/60<=Math.min(now,r.deadlineAt)+.0001){if(!dawnStep(this,()=>{r.simAt+=1000/60;this.simulate(r,r.simAt);}))break;steps++;}}
+        // A bounded catch-up slice may still owe legal motion before the deadline.
+        // Wall time ends input eligibility, not the remaining fixed-step adjudication.
+        if(now>=r.deadlineAt&&r.simAt+1000/60>r.deadlineAt+.0001)for(const p of r.players.values())if(p.finishMs===null)p.dnf??='比賽時間已到';
         if([...r.players.values()].every(p=>p.dnf||p.finishMs!==null)){r.phase='results';this.broadcast(r,now);}
       }
       if(now-r.lastBroadcast>=50)this.broadcast(r,now,true);

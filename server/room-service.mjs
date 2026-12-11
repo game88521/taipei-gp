@@ -1,3 +1,5 @@
+import {dawnSendRaw} from './dawn-send.mjs';
+import {dawnStep,dawnRooms} from './dawn-runtime-budget.mjs';
 import { randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import {prepareOrbitMessage} from './orbit-broadcast.mjs';
 import { readFileSync } from 'node:fs';
@@ -127,9 +129,7 @@ export class RoomService {
   }
 
   send(client, message, prepared) {
-    if (!client || client.ws.readyState !== 1) return false;
-    if (client.ws.bufferedAmount > MAX_BUFFERED_BYTES) { client.ws.close(1013, 'Slow connection'); return false; }
-    try { client.ws.send(prepared?.raw ?? JSON.stringify(message)); return true; } catch { return false; }
+    return dawnSendRaw(client?.ws,prepared??JSON.stringify(message),MAX_BUFFERED_BYTES,'Slow connection',this.dawnNetwork);
   }
 
   fail(client, code, request) {
@@ -886,7 +886,7 @@ export class RoomService {
   tick(at = this.now()) {
     if (this.closed || !Number.isFinite(at)) return;
     const jobs=[],broadcastRooms=[];
-    for (const room of [...this.rooms.values()]) {
+    for (const room of dawnRooms(this)) {
       if(!cedarRoomAllowed(this,room))continue;
       const harborPaused=harborNetworkTick(this,room,at);
       this.expireDisconnected(room, at);
@@ -901,11 +901,11 @@ export class RoomService {
             for (const p of room.players.values()) this.markDnf(p, 'server-stall');
             this.maybeFinish(room, at);
           }
-        } else jobs.push({key:room.code,due:()=>room.phase==='racing'&&room.simAt+TICK_MS<=at+1e-6,step:()=>{room.simAt+=TICK_MS;this.simulate(room,room.simAt);this.maybeFinish(room,room.simAt);},debtMs:()=>room.phase==='racing'?Math.max(0,at-room.simAt):0});
+        } else jobs.push({key:room.code,due:()=>room.phase==='racing'&&(!this.dawnBudget||this.dawnBudget.available)&&room.simAt+TICK_MS<=at+1e-6,step:()=>dawnStep(this,()=>{room.simAt+=TICK_MS;this.simulate(room,room.simAt);this.maybeFinish(room,room.simAt);}),debtMs:()=>room.phase==='racing'?Math.max(0,at-room.simAt):0});
       }
       broadcastRooms.push(room);
     }
-    const slice=runCedarFairSlice(jobs,{cursor:this.cedarCursor,maxSteps:300,maxMilliseconds:jobs.length>1?this.cedarCatchupBudgetMs:Infinity,now:this.cedarMonotonic});this.cedarCursor=slice.cursor;this.cedarLastSlice=slice;for(const row of slice.perRoom)this.cedarDebt.sample(row.debtMs);
+    const slice=runCedarFairSlice(jobs,{cursor:this.cedarCursor,maxSteps:this.dawnBudget?.remainingSteps??300,maxMilliseconds:this.dawnBudget?.remainingMs??(jobs.length>1?this.cedarCatchupBudgetMs:Infinity),now:this.dawnBudget?.clock??this.cedarMonotonic});this.cedarCursor=slice.cursor;this.cedarLastSlice=slice;for(const row of slice.perRoom)this.cedarDebt.sample(row.debtMs);
     for(const room of broadcastRooms){
       if(this.rooms.get(room.code)!==room||!cedarRoomAllowed(this,room))continue;
       // Never adjudicate a wall-clock finish ahead of simulation still owed to a room.

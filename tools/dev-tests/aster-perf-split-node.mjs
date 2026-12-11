@@ -8,6 +8,7 @@ import {pureUrl} from './pure-module-loader.mjs';
 import {createAsterBaseline} from './aster-baseline-source.mjs';
 const root=fileURLToPath(new URL('../../',import.meta.url)),baseline=await createAsterBaseline(root);
 const {AsterSplitPresentation}=await import(await pureUrl(root,'aster-perf-split.ts'));
+const {DawnPhaseCpu}=await import(await pureUrl(root,'dawn-perf.ts'));
 const sources={before:(await baseline.rawSource('src/summit-splitscreen.ts')).toString('utf8'),after:await readFile(new URL('../../src/summit-splitscreen.ts',import.meta.url),'utf8')};
 const report={author:'Rex <game88521@gmail.com>',before:baseline.evidence(),at:new Date().toISOString(),cases:[],limitations:['Node計畫rAF及renderer替身；證明工作量與控制時序，不是WebGL效能／手機FPS。','實際兩視窗CPU、GPU提交、長幀及真機長玩須本機瀏覽器與手機補驗。']};
 const test=async(name,fn)=>{try{report.cases.push({name,status:'PASS',details:await fn()});}catch(e){report.cases.push({name,status:'FAIL',error:String(e.stack)});}console.log(JSON.stringify(report.cases.at(-1)));};
@@ -24,7 +25,7 @@ function fixture(which,cap=60){
   renderer:{info,getContext:()=>({isContextLost:()=>false}),setViewport(){},setScissor(){},render(){if(info.autoReset)info.reset();info.render.calls+=3;info.render.triangles+=100;counts.renders++;}},scene:{},
   models:[0,1].map(()=>({root:{position:vector(),rotation:vector()},steer:[{rotation:{y:0}}],spin:[{rotation:{x:0}}]})),
   cameras:[0,1].map(()=>({aspect:1,position:vector(),lookAt(){},updateProjectionMatrix(){counts.projections++;}})),cameraTargets:[vector(),vector()],surfaceY:()=>0,bankRoll:()=>0,
-  $:node,fmt:n=>n.toFixed(2),applyResolution:()=>{},expeditionPerformance:{sample(dt,drawn,active,info,extra){if(drawn)counts.submissions.push({calls:info.render.calls,triangles:info.render.triangles,cpu:extra.renderCpuMs});}}});
+  $:node,fmt:n=>n.toFixed(2),applyResolution:()=>{},expeditionPerformance:{meter:{phaseCpu:new DawnPhaseCpu(()=>now)},sample(dt,drawn,active,info,extra){if(drawn)counts.submissions.push({calls:info.render.calls,triangles:info.render.triangles,cpu:extra.renderCpuMs});}}});
  vm.runInContext(functions(sources[which]),ctx);
  return{ctx,counts,tick(value){now=value;ctx.frame(value);}};
 }

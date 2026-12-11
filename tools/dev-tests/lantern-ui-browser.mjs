@@ -1,3 +1,4 @@
+import {socialEntryDiagnostics,waitSocialRoom} from './social-room-entry.mjs';
 /** Rex <game88521@gmail.com>. Built localhost UI and real local rooms; no deployment. */
 import assert from 'node:assert/strict';
 import {FrontierBrowserHarness,ORIGIN,focus,click,set} from './frontier-browser-harness.mjs';
@@ -10,7 +11,7 @@ try{
  await h.test('既有社交規則卡隨真實單人巡航大廳、倒數、起跑更新',async()=>{
   await h.social(p,'cruise');await p.until('!!document.getElementById("lantern-social-rules")');
   assert.match(await p.evaluate('document.getElementById("lantern-social-rules").textContent'),/這場目標/);
-  await click(p,'social-create');await p.until('__gp.expeditionSocial.client.room?.phase==="lobby"');
+  await click(p,'social-create');await waitSocialRoom(h,p);await p.until('__gp.expeditionSocial.client.room?.phase==="lobby"');
   assert.match(await p.evaluate('document.querySelector("#lantern-social-rules .lantern-rule-phase").textContent'),/賽前準備/);
   await click(p,'social-ready');await p.until('!document.getElementById("social-start").disabled');await click(p,'social-start');await p.until('__gp.expeditionSocial.client.room?.phase==="countdown"');
   assert.match(await p.evaluate('document.querySelector("#lantern-social-rules .lantern-rule-phase").textContent'),/倒數/);
@@ -51,4 +52,4 @@ try{
   await p.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});await click(p,'lantern-lobby-tab-rules');await p.evaluate('document.getElementById("lantern-lobby-tab-rules").focus()');await p.send('Input.dispatchKeyEvent',{type:'keyDown',key:'ArrowRight',code:'ArrowRight'});assert.equal(await p.evaluate('document.activeElement.id'),'lantern-lobby-tab-events');
   await click(p,'mp-leave');await p.until('!__mp.client.room');return{layouts:evidence,originalReadyHandlerUsed:true,keyboardTabs:true};
  });
-}catch(e){error=e;}finally{await h.finish(error);}
+}catch(e){error=e;h.report.cityEntryFailureBeforeCleanup=await socialEntryDiagnostics(h,h.pages[0]).catch(error=>({error:String(error)}));}finally{await h.finish(error);}

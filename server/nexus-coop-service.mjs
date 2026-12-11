@@ -1,3 +1,5 @@
+import {dawnSendRaw} from './dawn-send.mjs';
+import {dawnStep,dawnRooms,dawnDrained} from './dawn-runtime-budget.mjs';
 import { randomBytes } from 'node:crypto';
 import { COOP_VERSION, COOP_URGENT_MS, COOP_CITY_STAMP, COOP_STATIONS, COOP_MAX_PLAYERS, COOP_SESSION_MS, COOP_GRACE_MS, COOP_DWELL_MS, COOP_VEHICLES, COOP_RESERVATION_MS, COOP_PING_MS, COOP_RELAY_STATION, COOP_HANDOFF_MS, validCoopCode, coopNear } from '../shared/nexus-coop.ts';
 import {FreeCar} from './summit-city-physics.mjs';
@@ -17,7 +19,7 @@ export class NexusCoopService {
   }
   world(){return this.worldRef??=this.worldFactory();}
   place(player,where=COOP_STATIONS[0]){const world=this.world();FreeCar.surface=world.surfaceAt;player.car.spec=world.spec(player.vehicle);player.car.place(where.x,where.z,where.h,where.y);player.car.y=where.y;player.pose={...where,h:Math.atan2(Math.sin(where.h),Math.cos(where.h)),speed:0,driving:false};player.input=idle();player.queue=[];player.received=player.ack;player.dwellStation='';player.dwellAt=this.now();player.poseAt=this.now();}
-  send(client, message) { if (client.ws.readyState === OPEN && client.ws.bufferedAmount < 192 * 1024) { try { client.ws.send(JSON.stringify(message)); } catch { client.ws.terminate?.(); } } else if (client.ws.bufferedAmount >= 192 * 1024) client.ws.terminate?.(); }
+  send(client,message,prepared){return dawnSendRaw(client.ws,prepared??JSON.stringify(message),192*1024,'合作配送連線過慢',this.dawnNetwork);}
   error(client, message, request = null) { this.send(client, { type: 'error', message, request }); }
   accept(ws) {
     if (this.closed || this.clients.size >= this.maxClients) { ws.close(1013, '合作配送連線已滿'); return; }
@@ -41,7 +43,7 @@ export class NexusCoopService {
     for(const cargo of room.cargo)if(cargo.offer&&(cargo.offer.expiresAt<=now||room.phase!=='running'||!room.players.get(cargo.owner)?.connection||!room.players.get(cargo.offer.to)?.connection||room.players.get(cargo.offer.to)?.cargo))cargo.offer=null;
   }
   clearDispatch(room, id) { room.dispatch ??= { reservations: [], pings: [] }; room.dispatch.reservations = room.dispatch.reservations.filter(r => r.playerId !== id); room.dispatch.pings = room.dispatch.pings.filter(r => r.playerId !== id); }
-  broadcast(room) { const message = { type: 'room', room: this.snapshot(room) }; for (const p of room.players.values()) if (p.connection) this.send(p.connection, message); }
+  broadcast(room) { const message = { type: 'room', room: this.snapshot(room) },prepared=JSON.stringify(message); for (const p of room.players.values()) if (p.connection) this.send(p.connection, message,prepared); }
   cargoFor(round,mode='direct') { return COOP_STATIONS.slice(1).filter(s=>mode!=='relay'||s.id!==COOP_RELAY_STATION.id).map((s, i) => ({ id: `cargo-${round}-${i + 1}`, destination: s.id, state: 'waiting', owner: null,leg:mode==='relay'?'to-relay':'direct',relayFrom:null,offer:null,...mode==='special'?{kind:['urgent','urgent','fragile','fragile','standard','standard'][i],deadlineAt:null,integrity:100,score:null}:{} })); }
   newCode() { for (let attempt = 0; attempt < 30; attempt++) { const code = [...randomBytes(6)].map(b => ALPHABET[b % ALPHABET.length]).join(''); if (!this.rooms.has(code)) return code; } throw new Error('房間碼暫時用盡'); }
   bind(client, room, player, resumed = false) {
@@ -223,14 +225,14 @@ export class NexusCoopService {
     }
     client.player = client.room = null;
   }
-  finishIfDue(room) { if (room.phase === 'running' && this.now() >= room.endsAt) { room.phase = 'finished'; room.reason = 'timeout'; room.lastActivity = this.now(); this.broadcast(room); } }
+  finishIfDue(room) { if (room.phase === 'running' && this.now() >= room.endsAt && dawnDrained(this,room,room.endsAt,1000/30)) { room.phase = 'finished'; room.reason = 'timeout'; room.lastActivity = this.now(); this.broadcast(room); } }
   tick() {
     const now = this.now();
-    for (const room of this.rooms.values()) {
+    for (const room of dawnRooms(this)) {
       for (const p of [...room.players.values()]) if (!p.connection && p.disconnectedAt !== null && now - p.disconnectedAt > COOP_GRACE_MS) this.removePlayer(room, p);
       if (!this.rooms.has(room.code)) continue;
-      if(now-room.simAt>1000){for(const p of room.players.values()){p.input=idle();p.queue=[];p.car.vx=p.car.vz=p.car.w=0;p.dwellStation='';p.dwellAt=now;}room.simAt=now;}
-      let steps=0;while(steps++<30&&room.simAt+1000/30<=now+.0001){room.simAt+=1000/30;this.simulate(room,room.simAt);}
+      if(now-room.simAt>1000){for(const p of room.players.values()){p.input=idle();p.queue=[];p.car.vx=p.car.vz=p.car.w=0;p.dwellStation='';p.dwellAt=now;}if(this.dawnManaged&&room.phase==='running'){room.phase='finished';room.reason='server-stall';room.lastActivity=now;this.broadcast(room);continue;}room.simAt=now;}
+      let steps=0;while(steps++<30&&room.simAt+1000/30<=Math.min(now,this.dawnManaged&&room.phase==='running'?room.endsAt:now)+.0001){if(!dawnStep(this,()=>{room.simAt+=1000/30;this.simulate(room,room.simAt);}))break;}
       this.finishIfDue(room);
       if (room.phase !== 'running' && now - room.lastActivity > 10 * 60_000) { for (const p of room.players.values()) if (p.connection) { this.send(p.connection, { type: 'expired', message: '合作房間閒置超過10分鐘，已關閉。' }); p.connection.player = p.connection.room = null; } this.rooms.delete(room.code); }
     }

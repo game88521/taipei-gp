@@ -1,3 +1,4 @@
+import {dawnTask} from './dawn-task-probe';
 /** Rex <game88521@gmail.com>. The server accepts controls only; seat storage is session-only and excluded from backups. */
 import {FRONTIER_RALLY_VERSION,FRONTIER_RALLY_SEAT_KEY,rallyCode,parseRallyRoom,AURORA_RALLY_VERSION,parseRallyPlan,type RallyPlan,type RallyRoom,type RallyAverage,type RallyInput} from '../shared/frontier-rally';
 import {coopEndpoint} from './nexus-coop-client';
@@ -33,7 +34,7 @@ export class FrontierRallyClient{
  private connect():Promise<void>{
   if(this.status==='connected'&&this.socket?.readyState===1)return Promise.resolve();if(this.connecting)return this.connecting;if(!this.endpoint||this.disposed)return Promise.reject(Error('定速拉力服務尚未設定'));const generation=++this.generation;this.status='connecting';this.changed();
   this.connecting=new Promise((resolve,reject)=>{let opened=false,settled=false;const socket=new WebSocket(this.endpoint);this.socket=socket;const finish=(e?:Error)=>{if(settled)return;settled=true;clearTimeout(timer);if(this.generation===generation){this.connecting=null;this.cancelOpen=null;}e?reject(e):resolve();},timer=setTimeout(()=>{finish(Error('拉力服務連線逾時'));socket.close();},10000);this.cancelOpen=()=>finish(Error('已取消拉力連線'));
-   socket.onmessage=event=>{if(this.socket!==socket||this.generation!==generation||typeof event.data!=='string'||event.data.length>2*1024*1024)return;let m:Record<string,unknown>;try{m=JSON.parse(event.data);if(!m||typeof m!=='object'||Array.isArray(m))return;}catch{return;}
+   socket.onmessage=event=>{if(this.socket!==socket||this.generation!==generation||typeof event.data!=='string'||event.data.length>2*1024*1024)return;let m:Record<string,unknown>;try{m=dawnTask('network',()=>JSON.parse(event.data));if(!m||typeof m!=='object'||Array.isArray(m))return;}catch{return;}
     if(m.type==='hello'){if(opened)return;const f=m.features as Record<string,unknown>|undefined;if(m.v!==FRONTIER_RALLY_VERSION||f?.confirmation!==true||f.resumeGraceMs!==15000){finish(new CityResumeError('定速拉力版本不相容，請更新前後端','fatal','VERSION_MISMATCH'));socket.close();return;}this.aurora=f.coursePlan===AURORA_RALLY_VERSION;this.navigatorSupported=f.navigator===MERIDIAN_NAVIGATOR_VERSION;opened=true;this.status='connected';finish();this.changed();}else if(opened)this.receive(m);
    };
    socket.onclose=()=>{if(this.socket!==socket||generation!==this.generation)return;const established=!!this.room&&!!this.selfId;this.socket=null;this.status='closed';finish(Error('定速拉力連線中斷'));this.rejectJoin('連線中斷，可於原15秒內續接');this.clearConfirm();this.room=null;this.selfId='';if(established){this.consent=true;this.message='連線中斷，自車停止；比賽計時繼續。';this.auto.start();}this.changed();};

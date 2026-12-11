@@ -3,7 +3,7 @@ export const ASTER_RECOVERY_VERSION = 'aster-recovery-v1';
 export const ASTER_RECOVERY_KEY = 'taipei-gp-aster-recovery-v1';
 export interface AsterRecovery { version: 1; path: string; target: string; message: string; at: number; seatDeadline?: number }
 type HintStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
-const targets = new Set(['menu','season','weekend','free','taxi','street','social','duty','rally','practice','coop','city-race','workshop','games','multiplayer']);
+const targets = new Set(['menu','season','weekend','free','taxi','street','social','duty','rally','practice','coop','city-race','workshop','games','multiplayer','dawn-hide','dawn-puzzle','dawn-ball']);
 function storage(): HintStorage | null { try { return sessionStorage; } catch { return null; } }
 export function writeAsterRecovery(value: Omit<AsterRecovery,'version'|'at'>, source: HintStorage | null = storage(), now = Date.now()) {
   const hint: AsterRecovery = { ...value, version: 1, at: now };

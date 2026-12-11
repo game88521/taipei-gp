@@ -1,3 +1,4 @@
+import {dawnTask} from './dawn-task-probe';
 // 由 main.ts 拆出來（行為不變）：存檔（localStorage）
 import {parseCedarTraining,type CedarTrainingData} from './cedar-training';
 import { parseCargoCheckpoint, parseCargoSettled, parseRouteDriftRecords, type CargoCheckpoint, type RouteDriftRecords } from './evolution-city-models';
@@ -300,7 +301,7 @@ const saveStats = { requests: 0, coalesced: 0, attempts: 0, writes: 0, unchanged
 const saveClock = () => globalThis.performance?.now() ?? Date.now();
 function saveStage<T>(stage: SaveStage, work: () => T): T {
   const start = saveClock();
-  try { return work(); }
+  try { return stage==='total'?dawnTask('save',work):work(); }
   finally { const ms = Math.max(0, saveClock() - start), row = saveStats.stages[stage]; row.count++; row.totalMs += ms; row.maxMs = Math.max(row.maxMs, ms); }
 }
 let pendingSave = false, scheduledSave: (() => void) | null = null;

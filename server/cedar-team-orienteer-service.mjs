@@ -1,6 +1,8 @@
 // Rex <game88521@gmail.com>. Separate team authority: controls only, shared unique stations, original roster return.
 import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {FreeCar} from './summit-city-physics.mjs';
+import {dawnStep,dawnRooms} from './dawn-runtime-budget.mjs';
+import {dawnSendRaw} from './dawn-send.mjs';
 import {realCityWorld} from './summit-city-race-service.mjs';
 import {cedarIdle,cedarNeutral,parseCedarControl,cedarPose,validCedarPose,cedarExact} from '../shared/cedar-city-games.ts';
 import {CEDAR_TEAM_ORIENTEER_VERSION as V,CEDAR_TEAM_DURATION_MS as DURATION,CEDAR_TEAM_GRACE_MS as GRACE,cedarTeamCode,createCedarTeamCourse,assignCedarTeamStation,stepCedarTeamStations,settleCedarTeamStations} from '../shared/cedar-team-orienteer.ts';
@@ -10,7 +12,7 @@ const brake=car=>{car.vx=car.vz=car.w=0;};
 export class CedarTeamOrienteerService{
  constructor(options={}){this.now=options.now??Date.now;this.worldFactory=options.worldFactory??realCityWorld;this.worldRef=null;this.rooms=new Map();this.clients=new Set();this.maxRooms=options.maxRooms??2;this.maxClients=options.maxClients??16;this.closed=false;}
  world(){return this.worldRef??=this.worldFactory();}
- sendRaw(client,raw){try{if(client.ws.readyState===1&&client.ws.bufferedAmount<262144)client.ws.send(raw);else if(client.ws.bufferedAmount>=262144)client.ws.close(1013,'團隊定向連線過慢');}catch{client.ws.terminate?.();}}
+ sendRaw(client,raw){return dawnSendRaw(client.ws,raw,262144,'團隊定向連線過慢',this.dawnNetwork);}
  send(client,value){this.sendRaw(client,JSON.stringify(value));}
  accept(ws){
   if(this.closed||this.clients.size>=this.maxClients){ws.close(1013,'團隊定向連線已滿');return null;}const client={ws,room:null,player:null,alive:true,count:0,window:this.now()};this.clients.add(client);this.send(client,{type:'hello',v:V});
@@ -36,7 +38,7 @@ export class CedarTeamOrienteerService{
    client.room=room;client.player=player;player.client=client;room.updatedAt=now;this.send(client,{type:'welcome',selfId:player.id,token:player.token,room:this.snapshot(room,now)});this.broadcast(room,now);return;
   }
   if(message.type==='input'){
-   const[room,player]=this.gate(client,message,'seq,input'),input=parseCedarControl(message.input);if(!input||!Number.isSafeInteger(message.seq)||message.seq<=player.seq||message.seq>player.seq+120||message.seq>1e9)throw Error('團隊定向輸入或序號無效');if((room.phase!=='running'||!player.confirmed||player.returned)&&!cedarNeutral(input))throw Error('請放開操控並確認；返家後停車等隊友');player.seq=player.ack=message.seq;player.input=input;player.neutral=cedarNeutral(input);player.lastInputAt=now;room.updatedAt=now;return;
+   const[room,player]=this.gate(client,message,'seq,input');if(room.phase==='running'&&room.endsAt!==null&&now>=room.endsAt)return;const input=parseCedarControl(message.input);if(!input||!Number.isSafeInteger(message.seq)||message.seq<=player.seq||message.seq>player.seq+120||message.seq>1e9)throw Error('團隊定向輸入或序號無效');if((room.phase!=='running'||!player.confirmed||player.returned)&&!cedarNeutral(input))throw Error('請放開操控並確認；返家後停車等隊友');player.seq=player.ack=message.seq;player.input=input;player.neutral=cedarNeutral(input);player.lastInputAt=now;room.updatedAt=now;return;
   }
   if(message.type==='ready'||message.type==='confirm'){
    const[room,player]=this.gate(client,message,message.type==='ready'?'ready':'');if(!player.neutral||now-player.lastInputAt>800)throw Error('請放開全部操控後確認');
@@ -68,14 +70,17 @@ export class CedarTeamOrienteerService{
   stepCedarTeamStations(room,room.players.values(),at,(kind,slot,station)=>this.event(room,at,kind,slot,station));if(room.visited.length&&[...room.players.values()].every(player=>player.returned))this.finish(room,'complete',at);
  }
  tick(now=this.now()){
-  let budget=64;for(const room of this.rooms.values()){
+  let budget=64;for(const room of dawnRooms(this)){
    for(const player of [...room.players.values()])if(!player.client&&!player.departed&&player.disconnectedAt!==null&&now-player.disconnectedAt>=GRACE){if(!['lobby','finished'].includes(room.phase))this.finish(room,'disconnected',now);else if(room.phase==='lobby'){room.players.delete(player.id);room.assignments=room.assignments.filter(row=>row.slot!==player.slot);room.events=room.events.filter(event=>event.slot!==player.slot);room.revision++;if(room.hostId===player.id)room.hostId=room.players.keys().next().value;for(const row of room.players.values())row.ready=row.confirmed=false;this.place(room);}}
    const allGone=[...room.players.values()].every(player=>!player.client&&(player.departed||player.disconnectedAt!==null&&now-player.disconnectedAt>=GRACE));
    if(!room.players.size||allGone||now-room.updatedAt>900000){this.rooms.delete(room.code);for(const player of room.players.values())if(player.client){this.send(player.client,{type:'expired'});player.client.room=player.client.player=null;}continue;}
-   if(!['lobby','finished'].includes(room.phase)&&room.endsAt!==null&&now>=room.endsAt){this.finish(room,'timeout',room.endsAt);continue;}if(room.phase==='paused'&&now>=room.pauseUntil){this.finish(room,'disconnected',room.pauseUntil);continue;}
+   // Paused/countdown time does not create driving credit. A running room must
+   // first adjudicate fixed steps already owed before its original deadline.
+   if(!['lobby','finished','running'].includes(room.phase)&&room.endsAt!==null&&now>=room.endsAt){this.finish(room,'timeout',room.endsAt);continue;}if(room.phase==='paused'&&now>=room.pauseUntil){this.finish(room,'disconnected',room.pauseUntil);continue;}
    if(room.phase==='countdown'&&now>=room.startAt)room.phase='running';if(room.phase==='running'){
     if([...room.players.values()].some(player=>!player.client||!player.returned&&now-player.lastInputAt>1200)){this.pause(room,now);continue;}if(now-room.simAt>1000){this.finish(room,'simulation',now);continue;}
-    let steps=0;while(room.phase==='running'&&room.simAt+1000/60<=now+.0001&&steps<16&&budget>0){steps++;budget--;room.simAt+=1000/60;this.simulate(room,room.simAt);}
+    let steps=0;while(room.phase==='running'&&room.simAt+1000/60<=Math.min(now,room.endsAt)+.0001&&steps<16&&budget>0){if(!dawnStep(this,()=>{room.simAt+=1000/60;this.simulate(room,room.simAt);}))break;steps++;budget--;}
+    if(room.phase==='running'&&now>=room.endsAt&&room.simAt+1000/60>room.endsAt+.0001)this.finish(room,'timeout',room.endsAt);
    }
    if(now-room.lastBroadcast>=100)this.broadcast(room,now);
   }

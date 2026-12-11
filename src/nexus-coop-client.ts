@@ -1,3 +1,4 @@
+import {dawnTask} from './dawn-task-probe';
 import { COOP_CITY_STAMP, COOP_VERSION, parseCoopRoom, validCoopCode, validCoopPose, type CoopPose, type CoopRoom, type CoopInput } from '../shared/nexus-coop';
 export const COOP_RESUME_KEY = 'taipei-gp-city-coop-seat-v5';
 export type CoopStatus = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'closed';
@@ -38,7 +39,7 @@ export class NexusCoopClient {
       const timeout = setTimeout(() => { finish(new Error('合作服務尚未回應，可稍後重試。')); socket.close(); }, Math.min(7000,this.retryUntil?Math.max(1,this.retryUntil-Date.now()):7000));
       socket.addEventListener('message', event => {
         if (this.ws !== socket || generation !== this.generation || typeof event.data !== 'string' || event.data.length > 32 * 1024) return;
-        let m: Record<string, unknown>; try { m = JSON.parse(event.data); if (!m || typeof m !== 'object' || Array.isArray(m)) return; } catch { return; }
+        let m: Record<string, unknown>; try { m = dawnTask('network',()=>JSON.parse(event.data)); if (!m || typeof m !== 'object' || Array.isArray(m)) return; } catch { return; }
         if (m.type === 'hello') {
           if (m.v !== COOP_VERSION || m.cityStamp !== COOP_CITY_STAMP) { this.wanted = false; finish(new Error('合作配送版本或城市資料不相容，請更新前後端。')); socket.close(); return; }
           opened = true; this.status = 'connected'; finish(); this.changed();

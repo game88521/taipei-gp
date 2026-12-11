@@ -1,3 +1,5 @@
+import {dawnSendRaw} from './dawn-send.mjs';
+import {dawnStep,dawnRooms,dawnDrained} from './dawn-runtime-budget.mjs';
 // Rex <game88521@gmail.com>. Four humans, two equal escort rounds and an independent NPC.
 import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {FreeCar,streetContact} from './summit-city-physics.mjs';
@@ -11,7 +13,7 @@ export class CedarEscortService{
  constructor(o={}){this.now=o.now??Date.now;this.worldFactory=o.worldFactory??realCityWorld;this.worldRef=null;this.rooms=new Map();this.clients=new Set();this.maxRooms=o.maxRooms??2;this.maxClients=o.maxClients??24;this.closed=false;}
  world(){return this.worldRef??=this.worldFactory();}
  send(c,m){this.sendRaw(c,JSON.stringify(m));}
- sendRaw(c,raw){try{if(c.ws.readyState===1&&c.ws.bufferedAmount<262144)c.ws.send(raw);else if(c.ws.bufferedAmount>=262144)c.ws.close(1013,'攻防護送連線已關閉');}catch{c.ws.terminate?.();}}
+ sendRaw(c,raw){return dawnSendRaw(c.ws,raw,262144,'攻防護送連線已關閉',this.dawnNetwork);}
  accept(ws){if(this.closed||this.clients.size>=this.maxClients){ws.close(1013,'攻防護送連線已關閉');return null;}const c={ws,room:null,player:null,alive:true,count:0,window:this.now()};this.clients.add(c);this.send(c,{type:'hello',v:V});ws.on('pong',()=>c.alive=true);ws.on('message',raw=>{if(!this.clients.has(c)||this.closed)return;const now=this.now();if(now-c.window>=1000){c.count=0;c.window=now;}if(++c.count>90||raw.length>4096){ws.close(1008,'攻防護送連線已關閉');return;}try{const m=JSON.parse(String(raw));if(!m||typeof m!=='object'||Array.isArray(m))throw Error('攻防護送要求無效，請核對人數、角色、控制與原期限');this.receive(c,m,now);}catch(e){this.send(c,{type:'error',message:String(e.message).slice(0,120)});}});ws.on('close',()=>this.drop(c));ws.on('error',()=>this.drop(c));return c;}
  gate(c,m,extra=''){const r=c.room,p=c.player;if(!r||!p||p.client!==c||!cedarExact(m,'type,v,code,runId,revision,epoch'+(extra?','+extra:''))||m.v!==V||m.code!==r.code||m.runId!==r.runId||m.revision!==r.revision||m.epoch!==p.epoch)throw Error('攻防護送場次、角色或版本已更新');return[r,p];}
  receive(c,m,now=this.now()){
@@ -95,7 +97,7 @@ export class CedarEscortService{
   r.safety=Math.max(0,r.safety-(r.nearby?.035:.4)/60);if(r.safety<=0){this.endRound(r,'safety',at);return;}if(r.dwell>=1000){r.next++;this.endRound(r,'complete',at);return;}this.record(r,at);
  }
  tick(now=this.now()){
-  for(const r of this.rooms.values()){
+  for(const r of dawnRooms(this)){
    const all=[...r.players.values()];if(!all.length){this.rooms.delete(r.code);continue;}
    if(all.every(p=>!p.client&&(p.departed||p.disconnectedAt!==null&&now>=p.disconnectedAt+GRACE))){if(!['lobby','finished'].includes(r.phase))this.finish(r,'disconnected',r.pauseUntil??now);this.rooms.delete(r.code);continue;}
    if(now-r.updatedAt>20*60000){if(!['lobby','finished'].includes(r.phase))this.finish(r,'aborted',now);for(const p of all)if(p.client){this.send(p.client,{type:'expired'});p.client.room=p.client.player=null;}this.rooms.delete(r.code);continue;}
@@ -104,9 +106,9 @@ export class CedarEscortService{
    if(['countdown','running'].includes(r.phase)&&all.some(p=>now-p.lastInputAt>1200))this.pause(r,now);
    if(r.phase==='paused'&&now>=r.pauseUntil){this.finish(r,'disconnected',r.pauseUntil);continue;}
    if(r.matchEndsAt!==null&&now>=r.matchEndsAt){this.finish(r,'aborted',r.matchEndsAt);continue;}
-   if(['countdown','running'].includes(r.phase)&&r.endsAt!==null&&now>=r.endsAt){r.phase='running';this.endRound(r,'timeout',now);continue;}
+   if(['countdown','running'].includes(r.phase)&&r.endsAt!==null&&now>=r.endsAt&&(r.phase!=='running'||dawnDrained(this,r,r.endsAt))){r.phase='running';this.endRound(r,'timeout',now);continue;}
    if(r.phase==='countdown'&&now>=r.startAt){r.phase='running';r.simAt=now;}
-   if(r.phase==='running'){if(now-r.simAt>1000){this.finish(r,'simulation',now);continue;}let steps=0;while(r.phase==='running'&&r.simAt+1000/60<=now+.0001&&steps++<16){r.simAt+=1000/60;this.simulate(r,r.simAt);}}
+   if(r.phase==='running'){if(now-r.simAt>1000){this.finish(r,'simulation',now);continue;}let steps=0;while(r.phase==='running'&&r.simAt+1000/60<=Math.min(now,this.dawnManaged?(r.endsAt??now):now)+.0001&&steps++<16){if(!dawnStep(this,()=>{r.simAt+=1000/60;this.simulate(r,r.simAt);}))break;}}
    if(now-r.lastBroadcast>=100)this.broadcast(r,now);
   }
  }

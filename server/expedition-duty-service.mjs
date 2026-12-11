@@ -1,3 +1,5 @@
+import {dawnSendRaw} from './dawn-send.mjs';
+import {dawnStep,dawnRooms} from './dawn-runtime-budget.mjs';
 import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {FreeCar,ROAD_Y} from './summit-city-physics.mjs';
 import {realCityWorld} from './summit-city-race-service.mjs';
@@ -24,7 +26,7 @@ export class ExpeditionDutyService{
  return{path:r.path,ys:r.ys,length:r.length,start:{...r.start,y:r.start.y+ROAD_Y,name:a.name},target:{x:last[0],z:last[1],y:r.ys.at(-1)+ROAD_Y,h:Math.atan2(last[0]-prev[0],last[1]-prev[1]),name:b.name},gates:r.gates.map(g=>({...g,y:g.y+ROAD_Y}))};}
  plans(settings){return settings.incidents.map(id=>{const incident=DUTY_INCIDENTS.find(row=>row.id===id),outbound=this.route(CREW_DEPOT,incident,id==='civic'?[COOP_STATIONS[5]]:[]),homebound=this.route(incident,CREW_DEPOT,id==='xinan'?[{x:-468.9,z:1274.2,y:0}]:[]);outbound.target.h=wrap(outbound.target.h+incident.angle);return{outbound,homebound};});}
  selectCase(r,index){const plan=r.plans[index];r.outbound=plan.outbound;r.homebound=plan.homebound;r.route=r.outbound;r.mission.caseIndex=index;r.next=0;r.dwell=r.operation=0;r.winch={along:0,lateral:.85,blocked:false};r.stage='approach';r.car.spec=spec(false);r.input=idle();r.heldAt=-Infinity;resetTeamCase(r);}
- send(c,m){if(c.ws.readyState!==1)return false;try{const text=JSON.stringify(m);if(c.ws.bufferedAmount+Buffer.byteLength(text)>256*1024){c.ws.close(1013,'救援連線過慢');return false;}c.ws.send(text);return true;}catch{c.ws.terminate?.();return false;}}
+ send(c,m){return dawnSendRaw(c.ws,JSON.stringify(m),256*1024,'救援連線過慢',this.dawnNetwork);}
  envelope(r){return{watch:{count:r.viewers.size,max:CREW_MAX_VIEWERS},replay:r.replay?.descriptor()??null};}
  record(r,now){
   if(!r.replay)return;const c=r.car,loaded=['returning','unloading','complete'].includes(r.stage),working=['winch','securing'].includes(r.stage),base=working?c:r.outbound.target,along=-7+(working?r.winch.along:0);
@@ -143,10 +145,10 @@ export class ExpeditionDutyService{
  }
  snapshot(r,now=this.now()){const c=r.car;return{v:EXPEDITION_DUTY_VERSION,code:r.code,hostId:r.hostId,revision:r.revision,runId:r.runId,phase:r.phase,stage:r.stage,serverTime:now,startedAt:r.startedAt,elapsed:r.elapsed,players:[...r.players.values()].map(p=>({id:p.id,name:p.name,role:p.role,ready:p.ready,connected:!!p.client})),pose:{x:c.x,z:c.z,y:c.y,h:wrap(c.h),vx:c.vx,vz:c.vz,steer:c.steer,pitch:c.pitch,roll:c.roll},ack:r.ack,next:r.next,dwell:r.dwell,integrity:r.integrity,winch:{...r.winch},operation:r.operation,paused:!crewConnected(r),reason:r.reason,route:r.route,outbound:r.outbound,homebound:r.homebound,mission:structuredClone(r.mission),...r.team?{team:structuredClone(r.team)}:{}};}
  broadcast(r,now=this.now(),light=false){const room=this.snapshot(r,now);if(light){delete room.route;delete room.outbound;delete room.homebound;}const message={type:light?'state':'room',room,...this.envelope(r)};for(const p of r.players.values())if(p.client)this.send(p.client,message);for(const c of r.viewers.values())this.send(c,message);r.lastBroadcast=now;}
- tick(now=this.now()){for(const r of this.rooms.values()){
+ tick(now=this.now()){for(const r of dawnRooms(this)){
   for(const p of [...r.players.values()]){if(p.resumeGrant&&now>=p.resumeGrant.expiresAt)p.resumeGrant=null;if(!p.client&&p.disconnectedAt&&now>=(p.resumeExpiresAt||p.disconnectedAt+DUTY_CREW_GRACE)){this.clearResume(p);r.players.delete(p.id);if(r.team)r.team.covers=r.team.covers.filter(row=>row.playerId!==p.id);if(r.players.size){const remain=[...r.players.values()].find(p=>p.client)??[...r.players.values()][0];if(!r.players.has(r.hostId))r.hostId=remain.id;if(r.team&&r.phase==='running'){r.revision++;r.input=idle();r.heldAt=-Infinity;}else{if(!r.team)remain.role='driver';this.reset(r,now);}}}}
   if(!r.players.size){r.replay?.reset();this.endViewers(r,'房間隊員已離開');this.rooms.delete(r.code);continue;}
-  if(r.phase==='running'){const steps=Math.min(6,Math.floor((now-r.simAt)/(1000/30)));for(let i=0;i<steps&&r.phase==='running';i++){r.simAt+=1000/30;this.step(r,r.simAt);this.record(r,r.simAt);}if(now-r.simAt>250)r.simAt=now;}
+  if(r.phase==='running'){if(this.dawnManaged&&now-r.simAt>1000){r.phase='finished';r.reason='伺服器模擬中斷，本次勤務未完成';r.input=idle();r.car.vx=r.car.vz=r.car.w=0;this.broadcast(r,now);continue;}const steps=Math.min(6,Math.floor((now-r.simAt)/(1000/30)));for(let i=0;i<steps&&r.phase==='running';i++){if(!dawnStep(this,()=>{r.simAt+=1000/30;this.step(r,r.simAt);this.record(r,r.simAt);}))break;}if(!this.dawnManaged&&now-r.simAt>250)r.simAt=now;}
   if(now-r.lastBroadcast>=100)this.broadcast(r,now,true);
  }}
  removeViewer(c,notify=true){const r=c.room;if(r&&c.viewer)r.viewers.delete(c.viewer);c.room=c.player=c.viewer=null;if(notify)this.send(c,{type:'left'});if(r&&this.rooms.has(r.code))this.broadcast(r);}

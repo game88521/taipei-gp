@@ -1,4 +1,6 @@
 import {parsePulseReadability} from './pulse-readability-model';
+import {parseDawnGpData} from './dawn-debrief';
+import {parseDawnMastery} from './dawn-mastery';
 import {parsePulseSurvivalResults} from './pulse-survival-results';
 import {parseBranchSave} from './lantern-story-store';
 import {parsePrismStoryRecords} from '../shared/prism-story-coop';
@@ -62,6 +64,8 @@ export function validateAtlasBackup(b:AtlasBackup,main:(text:string)=>{ok:boolea
       case 'taipei-gp-odyssey-road-duty-v1':valid=!!parseRoadDutyRecords(v);break;
       case 'taipei-gp-expedition-hud-v1':valid=!!parseHudLayouts(raw);break;
       case 'taipei-gp-expedition-network-v1':valid=['balanced','responsive','stable'].includes(raw);break;
+      case 'taipei-gp-dawn-gp-reports-v1':valid=!!parseDawnGpData(v);break;
+      case 'taipei-gp-dawn-mastery-v1':valid=!!parseDawnMastery(raw);break;
       case 'taipei-gp-expedition-coach-v1':valid=validCoachStoreRaw(raw);break;
       case 'taipei-gp-expedition-daily-v1':valid=validDailyStoreRaw(raw);break;
       case 'taipei-gp-expedition-rally-v1':valid=!!parseRallyRecords(v);break;

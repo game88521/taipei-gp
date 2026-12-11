@@ -1,0 +1,5 @@
+$kind: collection
+name: Dawn 本機部署能力合約
+description: Rex <game88521@gmail.com>；只讀本機 health，保留既有契約並檢查新增診斷。
+variables:
+  base_url: "http://127.0.0.1:4320"

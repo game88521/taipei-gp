@@ -1,3 +1,4 @@
+import {dawnTask} from './dawn-task-probe';
 import {ORIENTEER_VERSION,DISPATCH_VERSION} from '../shared/orbit-city-modes';
 import {ASTER_PARTY_PLAN_VERSION} from '../shared/aster-party-plan';
 import {ASTER_MIXED_VERSION,type AsterMixedState} from '../shared/aster-mixed';
@@ -94,7 +95,7 @@ export class ExpeditionSocialClient {
       this.cancelOpen=()=>finish(Error('已取消城市連線'));
       socket.addEventListener('message',event=>{
         if(this.ws!==socket||generation!==this.generation||typeof event.data!=='string'||event.data.length>64*1024)return;
-        let m:Record<string,unknown>;try{m=JSON.parse(event.data);if(!m||typeof m!=='object'||Array.isArray(m))return;}catch{return;}
+        let m:Record<string,unknown>;try{m=dawnTask('network',()=>JSON.parse(event.data));if(!m||typeof m!=='object'||Array.isArray(m))return;}catch{return;}
         if(m.type!=='city-replay-part'&&event.data.length>32*1024)return;
         if(m.type==='hello'){if(m.v!==SOCIAL_VERSION){finish(new CityResumeError('城市新玩法需要配套更新伺服器。','fatal','VERSION_MISMATCH'));socket.close();return;}const caps=m.capabilities as Record<string,unknown>|undefined;this.capabilitiesKnown=true;this.asterPlanSupported=caps?.asterPlanVersion===ASTER_PARTY_PLAN_VERSION;this.asterMixedSupported=caps?.asterMixedVersion===ASTER_MIXED_VERSION;this.pulseAiSupported=caps?.pulseAiVersion===PULSE_CTF_AI_VERSION;this.pulsePartySupported=caps?.pulsePartyVersion===PULSE_PARTY_VERSION;this.teamSignalSupported=caps?.teamSignalVersion===PULSE_TEAM_VERSION;this.watchSupported=caps?.cityWatchVersion===SOCIAL_WATCH_VERSION;this.replaySupported=caps?.cityReplayVersion===CITY_REPLAY_VERSION;this.autoResumeSupported=caps?.autoResumeVersion===SOCIAL_AUTO_RESUME_VERSION;this.convoySupported=caps?.convoyVersion===CONVOY_VERSION;this.crownSupported=caps?.crownVersion===CROWN_VERSION;this.ctfSupported=caps?.ctfVersion===CTF_VERSION;this.ctfPracticeSupported=caps?.ctfPracticeVersion==='prism-ctf-practice-v1';this.controlSupported=caps?.controlVersion==='prism-city-control-v1';this.orienteerSupported=caps?.orienteerVersion===ORIENTEER_VERSION;this.dispatchSupported=caps?.dispatchVersion===DISPATCH_VERSION;this.partySupported=caps?.partyVersion===PARTY_VERSION;this.rotationSupported=caps?.rotationVersion===MERIDIAN_ROTATION_VERSION;this.checkpointSupported=caps?.checkpointVersion===MERIDIAN_CHECKPOINT_VERSION;opened=true;this.status='connected';finish();this.changed();}
         else if(opened)this.receive(m);

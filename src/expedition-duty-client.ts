@@ -1,3 +1,4 @@
+import {dawnTask} from './dawn-task-probe';
 import {EXPEDITION_DUTY_VERSION,parseCrewRoom,parseCrewWatchState,crewCode,CREW_RESUME_ERRORS,type CrewRoom,type CrewInput} from '../shared/expedition-duty';
 import {CITY_REPLAY_VERSION,parseCityReplayDescriptor,type CityReplayArchive,type CityReplayDescriptor} from '../shared/frontier-city-replay';
 import {CITY_AUTO_RESUME_VERSION,CityAutoResume,CityResumeError} from './frontier-city-reconnect';
@@ -61,7 +62,7 @@ export class ExpeditionDutyClient{
   this.opening=new Promise((resolve,reject)=>{let done=false,opened=false;const ws=new WebSocket(this.endpoint);this.socket=ws;
    const finish=(error?:Error)=>{if(done)return;done=true;clearTimeout(timeout);if(gen===this.generation){this.opening=null;this.cancelOpening=null;}if(error)reject(error);else resolve();};
    this.cancelOpening=()=>finish(Error('已取消救援連線'));const timeout=setTimeout(()=>{finish(Error('救援服務尚未回應，請稍後重試。'));ws.close();},12000);
-   ws.addEventListener('message',e=>{if(gen!==this.generation||ws!==this.socket||typeof e.data!=='string'||e.data.length>300000)return;let m;try{m=JSON.parse(e.data);}catch{return;}if(!m||typeof m!=='object'||Array.isArray(m))return;
+   ws.addEventListener('message',e=>{if(gen!==this.generation||ws!==this.socket||typeof e.data!=='string'||e.data.length>300000)return;let m;try{m=dawnTask('network',()=>JSON.parse(e.data));}catch{return;}if(!m||typeof m!=='object'||Array.isArray(m))return;
     if(m.type==='hello'){
      if(m.v!==EXPEDITION_DUTY_VERSION){this.autoEligible=false;finish(new CityResumeError('合作救援前後端版本不相容。','fatal','VERSION_MISMATCH'));ws.close();return;}
      const features=m.features as Record<string,unknown>|undefined;this.capabilitiesKnown=true;this.supportsWatching=features?.cityWatch===1;this.supportsReplay=features?.cityReplay===1&&features?.cityReplayVersion===CITY_REPLAY_VERSION;this.supportsAutoResume=features?.autoResumeVersion===CITY_AUTO_RESUME_VERSION;this.supportsTeam=features?.crewTeamVersion===CREW_TEAM_VERSION;this.status='connected';opened=true;

@@ -1,3 +1,5 @@
+import {DawnRuntimeScheduler} from './dawn-runtime-budget.mjs';
+import {DawnSendMetrics} from './dawn-send.mjs';
 import {AsterGamesService} from './aster-games-service.mjs';
 import {ASTER_GAMES_VERSION} from '../shared/aster-games.ts';
 import {CedarEscortService} from './cedar-escort-service.mjs';
@@ -30,6 +32,12 @@ import {MeridianCityService} from './meridian-city-service.mjs';
 import {MERIDIAN_CITY_VERSION} from '../shared/meridian-city.ts';
 import {MERIDIAN_RACING_VERSION} from '../shared/meridian-racing.ts';
 import { RoomService } from './room-service.mjs';
+import {DawnHideService} from './dawn-hide-service.mjs';
+import {DawnPuzzleService} from './dawn-puzzle-service.mjs';
+import {DawnBallService} from './dawn-ball-service.mjs';
+import {DAWN_HIDE_VERSION} from '../shared/dawn-hide.ts';
+import {DAWN_PUZZLE_VERSION} from '../shared/dawn-puzzle.ts';
+import {DAWN_BALL_VERSION,DAWN_BALL_REPLAY_VERSION} from '../shared/dawn-ball.ts';
 import { NexusCoopService } from './nexus-coop-service.mjs';
 import { SummitCityRaceService } from './summit-city-race-service.mjs';
 import { ExpeditionSocialService } from './expedition-social-service.mjs';
@@ -79,7 +87,13 @@ export function createMultiplayerServer(options = {}) {
   const cedarEscortService=new CedarEscortService({maxRooms:Math.min(2,capacity.cityRooms),maxClients:capacity.connections,worldFactory:()=>cityRaceService.world(),...options.cedarEscortOptions,now:options.now??Date.now});
   const cedarTeamOrienteerService=new CedarTeamOrienteerService({maxRooms:Math.min(2,capacity.cityRooms),maxClients:capacity.connections,worldFactory:()=>cityRaceService.world(),...options.cedarTeamOrienteerOptions,now:options.now??Date.now});
   const cedarRidesService=new CedarRidesService({maxRooms:Math.min(2,capacity.cityRooms),maxClients:capacity.connections,worldFactory:()=>cityRaceService.world(),...options.cedarRidesOptions,now:options.now??Date.now});
-  const services = new Map([['/ws',service],['/coop',coopService],['/city-race',cityRaceService],['/city-social',socialService],['/city-duty',dutyService],['/city-rally',rallyService],['/city-mission',missionService],['/city-branch',branchService],['/city-games',gamesService],['/cedar-escort',cedarEscortService],['/cedar-orienteer',cedarTeamOrienteerService],['/cedar-rides',cedarRidesService]]);
+  const dawnHideService=new DawnHideService({worldFactory:()=>cityRaceService.world(),maxRooms:Math.min(2,capacity.cityRooms),maxClients:capacity.connections,...options.dawnHideOptions,now:options.now??Date.now});
+  const dawnPuzzleService=new DawnPuzzleService({worldFactory:()=>cityRaceService.world(),maxRooms:Math.min(2,capacity.cityRooms),maxClients:capacity.connections,...options.dawnPuzzleOptions,now:options.now??Date.now});
+  const dawnBallService=new DawnBallService({worldFactory:()=>cityRaceService.world(),maxRooms:Math.min(2,capacity.cityRooms),maxClients:capacity.connections,...options.dawnBallOptions,now:options.now??Date.now});
+  const services = new Map([['/ws',service],['/coop',coopService],['/city-race',cityRaceService],['/city-social',socialService],['/city-duty',dutyService],['/city-rally',rallyService],['/city-mission',missionService],['/city-branch',branchService],['/city-games',gamesService],['/cedar-escort',cedarEscortService],['/cedar-orienteer',cedarTeamOrienteerService],['/cedar-rides',cedarRidesService],['/dawn-hide',dawnHideService],['/dawn-puzzle',dawnPuzzleService],['/dawn-ball',dawnBallService]]);
+  const dawnEntries=[['gp',service,60],['coop',coopService,30],['city',cityRaceService,60],['citySocial',socialService,60],['cityDuty',dutyService,30],['cityRally',rallyService,60],['cityMission',missionService,60],['cityBranch',branchService,60],['cityGames',gamesService,60],['cedarEscort',cedarEscortService,60],['cedarTeamOrienteer',cedarTeamOrienteerService,60],['cedarRides',cedarRidesService,60],['dawnHide',dawnHideService,60],['dawnPuzzle',dawnPuzzleService,60],['dawnBall',dawnBallService,60]];
+  for(const[,target]of dawnEntries)target.dawnNetwork=new DawnSendMetrics();
+  const dawnScheduler=new DawnRuntimeScheduler(dawnEntries,{runtime,clock:options.dawnClock??(()=>performance.now()),milliseconds:options.dawnBudgetMs??6,maxSteps:options.dawnMaxSteps??300});
   const connectionLimit=Math.min(capacity.connections,service.maxClients);
   const connections=()=>[...services.values()].reduce((n,s)=>n+s.clients.size,0);
   // Parse/build the shared 184-tile city before listen() or any simulation
@@ -96,7 +110,7 @@ export function createMultiplayerServer(options = {}) {
     if (diagnostics(req, res)) return;
     if (req.method === 'GET' && req.url === '/health') {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      const release={gitCommit,cedar:{escortVersion:CEDAR_ESCORT_VERSION,teamOrienteerVersion:CEDAR_TEAM_ORIENTEER_VERSION,ridesVersion:CEDAR_RIDES_VERSION,asterStateVersion:'cedar-aster-state-v1',asterReplayVersion:CEDAR_ASTER_REPLAY_VERSION},cedarNetwork:{gp:service.cedarMetrics(),aster:gamesService.cedarMetrics()},cedarEscort:{version:CEDAR_ESCORT_VERSION,rooms:cedarEscortService.rooms.size,connections:cedarEscortService.clients.size},cedarTeamOrienteer:{version:CEDAR_TEAM_ORIENTEER_VERSION,rooms:cedarTeamOrienteerService.rooms.size,connections:cedarTeamOrienteerService.clients.size},cedarRides:{version:CEDAR_RIDES_VERSION,rooms:cedarRidesService.rooms.size,connections:cedarRidesService.clients.size},pulse:{aiVersion:PULSE_CTF_AI_VERSION,partyVersion:PULSE_PARTY_VERSION,teamSignalVersion:PULSE_TEAM_VERSION},aster:{recoveryVersion:'aster-recovery-v1',checkpointVersion:ASTER_CHECKPOINT_VERSION,mixedVersion:ASTER_MIXED_VERSION},checkpointPersistence:{...checkpointLedger.capability(),meridianSigning:checkpoints.persistentSigning,seriesSigning:service.checkpoints.persistent,meridianRestartContinuation:checkpointLedger.persistent&&checkpoints.persistentSigning,seriesRestartContinuation:checkpointLedger.persistent&&service.checkpoints.persistent}};
+      const release={dawn:{hideVersion:DAWN_HIDE_VERSION,puzzleVersion:DAWN_PUZZLE_VERSION,ballVersion:DAWN_BALL_VERSION,ballReplayVersion:DAWN_BALL_REPLAY_VERSION,games:{hide:{rooms:dawnHideService.rooms.size,connections:dawnHideService.clients.size},puzzle:{rooms:dawnPuzzleService.rooms.size,connections:dawnPuzzleService.clients.size},ball:{rooms:dawnBallService.rooms.size,connections:dawnBallService.clients.size}},runtime:dawnScheduler.snapshot(),transport:Object.fromEntries(dawnEntries.map(([name,target])=>[name,target.dawnNetwork.snapshot()]))},gitCommit,cedar:{escortVersion:CEDAR_ESCORT_VERSION,teamOrienteerVersion:CEDAR_TEAM_ORIENTEER_VERSION,ridesVersion:CEDAR_RIDES_VERSION,asterStateVersion:'cedar-aster-state-v1',asterReplayVersion:CEDAR_ASTER_REPLAY_VERSION},cedarNetwork:{gp:service.cedarMetrics(),aster:gamesService.cedarMetrics()},cedarEscort:{version:CEDAR_ESCORT_VERSION,rooms:cedarEscortService.rooms.size,connections:cedarEscortService.clients.size},cedarTeamOrienteer:{version:CEDAR_TEAM_ORIENTEER_VERSION,rooms:cedarTeamOrienteerService.rooms.size,connections:cedarTeamOrienteerService.clients.size},cedarRides:{version:CEDAR_RIDES_VERSION,rooms:cedarRidesService.rooms.size,connections:cedarRidesService.clients.size},pulse:{aiVersion:PULSE_CTF_AI_VERSION,partyVersion:PULSE_PARTY_VERSION,teamSignalVersion:PULSE_TEAM_VERSION},aster:{recoveryVersion:'aster-recovery-v1',checkpointVersion:ASTER_CHECKPOINT_VERSION,mixedVersion:ASTER_MIXED_VERSION},checkpointPersistence:{...checkpointLedger.capability(),meridianSigning:checkpoints.persistentSigning,seriesSigning:service.checkpoints.persistent,meridianRestartContinuation:checkpointLedger.persistent&&checkpoints.persistentSigning,seriesRestartContinuation:checkpointLedger.persistent&&service.checkpoints.persistent}};
       res.end(JSON.stringify({ status: 'ok',cityGames:{version:ASTER_GAMES_VERSION,rooms:gamesService.rooms.size,connections:gamesService.clients.size},asterPartyPlanVersion:ASTER_PARTY_PLAN_VERSION, ...release, orbit:{orienteerVersion:ORIENTEER_VERSION,dispatchVersion:DISPATCH_VERSION}, prism:{ctfPracticeVersion:CTF_PRACTICE_VERSION,controlVersion:CONTROL_VERSION,ctfReplayVersion:CTF_REPLAY_VERSION,storyVersion:PRISM_STORY_VERSION}, lantern:{ctfVersion:CTF_VERSION}, harbor:{networkPauseVersion:HARBOR_NETWORK_VERSION}, continuation:{stationOnly:true,liveRacePersistence:false,meridianPersistentSigning:checkpoints.persistentSigning,seriesPersistentSigning:service.checkpoints.persistent}, meridian:{rotationVersion:MERIDIAN_ROTATION_VERSION,navigatorVersion:MERIDIAN_NAVIGATOR_VERSION,cityVersion:MERIDIAN_CITY_VERSION,racingVersion:MERIDIAN_RACING_VERSION,checkpointVersion:checkpoints.version,persistentSigning:checkpoints.persistentSigning},cityMission:{version:MERIDIAN_CITY_VERSION,rooms:missionService.rooms.size,connections:missionService.clients.size},aurora:{partyVersion:PARTY_VERSION,crewTeamVersion:CREW_TEAM_VERSION,auroraCupVersion:AURORA_CUP_VERSION,auroraRallyVersion:AURORA_RALLY_VERSION}, version: PROTOCOL_VERSION, physics: PHYSICS_VERSION, catalogStamp: CATALOG_STAMP, rooms: service.rooms.size, connections: service.clients.size, totalConnections:connections(),coop: { version: COOP_VERSION, rooms: coopService.rooms.size, connections: coopService.clients.size }, cityRace: { version: CITY_RACE_VERSION, rooms: cityRaceService.rooms.size, connections: cityRaceService.clients.size },citySocial:{version:SOCIAL_VERSION,rooms:socialService.rooms.size,connections:socialService.clients.size},cityDuty:{version:EXPEDITION_DUTY_VERSION,rooms:dutyService.rooms.size,connections:dutyService.clients.size},cityRally:{version:FRONTIER_RALLY_VERSION,rooms:rallyService.rooms.size,connections:rallyService.clients.size},capacity:{gpRooms:service.maxRooms,coopRooms:coopService.maxRooms,cityRooms:cityRaceService.maxRooms,socialRooms:socialService.maxRooms,dutyRooms:dutyService.maxRooms,rallyRooms:rallyService.maxRooms,missionRooms:missionService.maxRooms,connections:connectionLimit},runtime:runtime.snapshot() }));
     } else { res.writeHead(404); res.end(); }
   });
@@ -123,32 +137,11 @@ export function createMultiplayerServer(options = {}) {
   });
   const timers = [];
   if (options.autoTick !== false) {
-    timers.push(setInterval(() => {if(service.rooms.size||service.clients.size)runtime.run('gp',()=>service.tick());}, 1000 / 60));
-    timers.push(setInterval(() => service.heartbeat(), 5000));
-    timers.push(setInterval(() => {if(coopService.rooms.size||coopService.clients.size)runtime.run('coop',()=>coopService.tick());}, 1000 / 30));
-    timers.push(setInterval(() => coopService.heartbeat(), 5000));
-    timers.push(setInterval(() => {if(cityRaceService.rooms.size||cityRaceService.clients.size)runtime.run('city',()=>cityRaceService.tick());}, 1000 / 60));
-    timers.push(setInterval(() => cityRaceService.heartbeat(), 5000));
-    timers.push(setInterval(() => {if(socialService.rooms.size||socialService.clients.size)runtime.run('citySocial',()=>socialService.tick());},1000/60));
-    timers.push(setInterval(() => socialService.heartbeat(),5000));
-    timers.push(setInterval(() => {if(dutyService.rooms.size||dutyService.clients.size)runtime.run('cityDuty',()=>dutyService.tick());},1000/30));
-    timers.push(setInterval(() => dutyService.heartbeat(),5000));
-    timers.push(setInterval(() => {if(rallyService.rooms.size||rallyService.clients.size)runtime.run('cityRally',()=>rallyService.tick());},1000/60));
-    timers.push(setInterval(() => rallyService.heartbeat(),5000));
-    timers.push(setInterval(()=>{if(missionService.rooms.size||missionService.clients.size)runtime.run('cityMission',()=>missionService.tick());},1000/60));
-    timers.push(setInterval(()=>missionService.heartbeat(),5000));
-    timers.push(setInterval(()=>{if(branchService.rooms.size||branchService.clients.size)runtime.run('cityBranch',()=>branchService.tick());},1000/60));
-    timers.push(setInterval(()=>branchService.heartbeat(),5000));
-    timers.push(setInterval(()=>{if(gamesService.rooms.size||gamesService.clients.size)runtime.run('cityGames',()=>gamesService.tick());},1000/60));
-    timers.push(setInterval(()=>gamesService.heartbeat(),5000));
-    timers.push(setInterval(()=>{if(cedarEscortService.rooms.size||cedarEscortService.clients.size)runtime.run('cedarEscort',()=>cedarEscortService.tick());},1000/60));
-    timers.push(setInterval(()=>cedarEscortService.heartbeat(),5000));
-    timers.push(setInterval(()=>{if(cedarTeamOrienteerService.rooms.size||cedarTeamOrienteerService.clients.size)runtime.run('cedarTeamOrienteer',()=>cedarTeamOrienteerService.tick());},1000/60));
-    timers.push(setInterval(()=>cedarTeamOrienteerService.heartbeat(),5000));
-    timers.push(setInterval(()=>{if(cedarRidesService.rooms.size||cedarRidesService.clients.size)runtime.run('cedarRides',()=>cedarRidesService.tick());},1000/60));
-    timers.push(setInterval(()=>cedarRidesService.heartbeat(),5000));
+    timers.push(setInterval(()=>dawnScheduler.tick((options.now??Date.now)()),1000/60));
+    timers.push(setInterval(()=>{for(const target of services.values())target.heartbeat();},5000));
     for (const timer of timers) timer.unref();
   }
+
   let closing;
   async function close() {
     if (closing) return closing;
@@ -167,6 +160,7 @@ export function createMultiplayerServer(options = {}) {
       cedarEscortService.close();
       cedarTeamOrienteerService.close();
       cedarRidesService.close();
+      dawnHideService.close();dawnPuzzleService.close();dawnBallService.close();
       for (const ws of wss.clients) ws.terminate();
       await new Promise((resolve) => wss.close(resolve));
       if (httpServer.listening) await new Promise((resolve, reject) => httpServer.close((error) => error ? reject(error) : resolve()));
@@ -174,7 +168,7 @@ export function createMultiplayerServer(options = {}) {
     })();
     return closing;
   }
-  return { httpServer, wss, service, coopService, cityRaceService, socialService,dutyService,rallyService,missionService,branchService,gamesService,cedarEscortService,cedarTeamOrienteerService,cedarRidesService,checkpoints,runtime, capacity, close };
+  return { httpServer, wss, service, coopService, cityRaceService, socialService,dutyService,rallyService,missionService,branchService,gamesService,cedarEscortService,cedarTeamOrienteerService,cedarRidesService,dawnHideService,dawnPuzzleService,dawnBallService,checkpoints,runtime,dawnScheduler, capacity, close };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

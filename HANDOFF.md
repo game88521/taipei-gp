@@ -1,3 +1,20 @@
+<!-- dawn-local-42c66543e87c -->
+# 2026-12-11 Dawn 十二項本機整合
+
+作者：Rex <game88521@gmail.com>。基準main `355af365ca2ebfa952df4cabd1a74ea5d4416997`。本輪封版 **42c66543e87c**，**140／140 套通過**（同版完整回歸與補驗），詳見 DAWN_REQUIREMENTS.md、DAWN_PROGRESS.md、DAWN_VALIDATION.md／.json與各DAWN分項文件。沒有commit、push或部署。
+
+包含原期限模擬公平性、30/60目標與有界CPU歸因、首頁按玩法載入及完整取消、15服務合作排程／UTF8背壓、導航與HUD、穩定操作與離線就緒、五場GP跨場復盤與嚴格回放路由、合作角色專精，以及兩人捉迷藏、雙車機關與2/4人車球。目錄58入口，備份52類且舊50/48仍可讀。四核心raw bytes及54.425／162.0／175.7、aiHits0／8／5保持。
+
+現行Dawn／Escort資料時效：1200ms即fresh=false並送inactive，進入一次固定200ms存活確認；合法且有進展的權威room可取消疑似停更，server若已paused仍需原本手動放開確認。確認後仍無進展才關線，已關線保持原手動續接。pending拒無進展／退版包不寫room、時間偏移或席位；不重排、不續席、不延pauseUntil／endsAt。200ms是JavaScript排程延遲，長task可使實際執行更晚，並非硬wall上限；窗口內且server仍running／confirmed時沿原同意繼續，沒有新增自動resume。
+
+車球大廳先以正式繪圖路徑呈現該場球場與目前車輛，當前畫面提交後才開放準備。場內暫停城市區塊規劃、施工提交、列車與行人呈現及小地圖，還車時按原城市視野恢復。全套中的雙席 Chrome 各觀察六次原生畫面回呼，列車／行人矩陣更新為 0／0、0／0 次，繪圖持續。離場兩席皆恢復城市更新。該次起跑未觸發權威暫停，完成鍵盤駕駛、還車和匿名回放流程。
+
+本機真Redis Lua／AOF／程序崩潰驗收已做，外部Redis REST供應商與Render私密配置尚待完成，不能稱正式持久續局已啟用。保留既有兩個簽章金鑰及平台設定；不保存活車況跨程序復活。iPhone17 Safari/VoiceOver、外網真人、實體飛航/PWA、30分鐘熱電與免費主機長期容量未驗，手機最後依DAWN_PHONE_TEST_PLAN.md。
+
+原案實際套用與離線建置只以DCISI/taipei-gp-dawn-delivery/result.json的APPLIED_BUILD_VERIFIED／verified:true為準。工具先備份、CAS逐檔套用、保留其他檔案與Git；本前綴不代替套用收據。原網址 https://taipei-gp.vercel.app/ 與 wss://taipei-gp.onrender.com/ws 保持，沒有正式站試玩。以下原HANDOFF bytes完整保留，舊日期的發布／未提交狀態只適用當時。
+
+---
+
 <!-- cedar-release-20261207 -->
 # 2026-12-07 Cedar 十二項改善發布
 

@@ -15,15 +15,18 @@ const launch=await import(await moduleUrl(path.join(root,'src/beacon-mode-launch
 class Element extends EventTarget{
  constructor(tag='div'){super();this.tagName=tag.toUpperCase();this.children=[];this.parentElement=null;this.dataset={};this.attributes={};this.id='';this.className='';this.hidden=false;this.disabled=false;this.value='';this.onclick=null;this.onchange=null;this.oninput=null;this._text='';this.classList={add:(...tokens)=>{this.className=[...new Set([...this.className.split(' ').filter(Boolean),...tokens])].join(' ');},contains:token=>this.className.split(' ').includes(token)};}
  get textContent(){return this._text+this.children.map(child=>child.textContent??'').join('');}set textContent(value){this._text=String(value);this.children=[];}
+ get firstElementChild(){return this.children.find(child=>child instanceof Element)??null;}
+ get nextElementSibling(){const siblings=this.parentElement?.children;if(!siblings)return null;return siblings.slice(siblings.indexOf(this)+1).find(child=>child instanceof Element)??null;}
  append(...children){for(const raw of children){const child=typeof raw==='string'?{textContent:raw}:raw;child.remove?.();this.children.push(child);child.parentElement=this;if(this.tagName==='SELECT'&&!this.value&&child.tagName==='OPTION')this.value=child.value;}}
+ insertBefore(child,reference){if(reference===null){this.append(child);return child;}if(reference.parentElement!==this)throw new DOMException('Reference is not a child','NotFoundError');if(child!==reference){child.remove();this.children.splice(this.children.indexOf(reference),0,child);child.parentElement=this;}return child;}
  prepend(...children){const prior=[...this.children];this.replaceChildren(...children,...prior);}
  replaceChildren(...children){for(const child of this.children)child.parentElement=null;this.children=[];this._text='';this.append(...children);}
  remove(){if(this.parentElement){const parent=this.parentElement;parent.children=parent.children.filter(e=>e!==this);this.parentElement=null;}}
  before(...children){const parent=this.parentElement;if(!parent)return;const index=parent.children.indexOf(this);for(const child of children)child.remove?.();parent.children.splice(index,0,...children);for(const child of children)child.parentElement=parent;}
  after(...children){const parent=this.parentElement;if(!parent)return;const index=parent.children.indexOf(this);for(const child of children)child.remove?.();parent.children.splice(index+1,0,...children);for(const child of children)child.parentElement=parent;}
  setAttribute(key,value){this.attributes[key]=String(value);}getAttribute(key){return this.attributes[key]??null;}
- querySelectorAll(selector){return descendants(this).filter(e=>selector==='.atlas-launch'?e.classList?.contains('atlas-launch'):selector==='button'?e.tagName==='BUTTON':false);}
- querySelector(){return null;}closest(){return null;}scrollIntoView(){}getClientRects(){return this.hidden?[]:[{}];}
+ querySelectorAll(selector){const buttonPrefix=/^button\[id\^="([^"]+)"\]$/.exec(selector);return descendants(this).filter(e=>selector.startsWith('.')?e.classList?.contains(selector.slice(1)):buttonPrefix?e.tagName==='BUTTON'&&e.id.startsWith(buttonPrefix[1]):selector==='button'&&e.tagName==='BUTTON');}
+ querySelector(selector){return this.querySelectorAll(selector)[0]??null;}closest(){return null;}scrollIntoView(){}getClientRects(){return this.hidden?[]:[{}];}
  focus(){globalThis.document.activeElement=this;}click(){if(!this.disabled)this.onclick?.(new Event('click'));}
 }
 const descendants=element=>element.children.flatMap(child=>[child,...(child.children?descendants(child):[])]);

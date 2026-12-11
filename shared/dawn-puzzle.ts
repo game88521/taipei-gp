@@ -1,0 +1,12 @@
+import {parseDawnRoom,dawnObject,dawnExact,dawnInteger,dawnNumber,dawnPoint,type DawnRoom,type DawnPoint} from './dawn-games.ts';
+export const DAWN_PUZZLE_VERSION='dawn-puzzle-v1',DAWN_PUZZLE_MS=480000;
+export const DAWN_PUZZLE_RULES='兩真人三個預設真道路機關短關；前兩關輪流壓住近端感應區，另一車過門停在遠端接力，再讓隊友通過；第三關同時停在不同壓板2秒開門10秒。車在門中時保留通道，不夾車；兩車停妥終點1秒完成。單關重置不抹掉已完成關卡，也不延長整場8分鐘。';
+export interface DawnPuzzlePad{id:string;slot:number;point:DawnPoint;radius:number;heldMs:number;requiredMs:number}
+export interface DawnPuzzleGate{point:DawnPoint;h:number;width:number;depth:number;open:boolean;occupied:boolean;until:number|null}
+export interface DawnPuzzleState{level:number;completed:number;holderSlot:number;travelerSlot:number;stage:'near'|'far'|'both'|'done';pads:DawnPuzzlePad[];gate:DawnPuzzleGate;goals:DawnPoint[];resets:number;dwellMs:number;intermissionEndsAt:number|null}
+export type DawnPuzzleRoom=DawnRoom<DawnPuzzleState>;
+export function parseDawnPuzzleRoom(raw:unknown):DawnPuzzleRoom|null{return parseDawnRoom<DawnPuzzleState>(raw,'puzzle',DAWN_PUZZLE_VERSION,(d,r)=>{
+ if(!dawnObject(d)||!dawnExact(d,'level,completed,holderSlot,travelerSlot,stage,pads,gate,goals,resets,dwellMs,intermissionEndsAt')||r.capacity!==2||r.arena.id!=='dawn-puzzle-three-v1'||!/^roads-v1:[a-f0-9]{8}$/.test(r.arena.map)||r.arena.width!==20||r.arena.length!==140||r.actors.length!==r.players.length||!dawnInteger(d.level,0,2)||!dawnInteger(d.completed,0,3)||d.holderSlot!==d.level%2||d.travelerSlot!==1-d.holderSlot||!['near','far','both','done'].includes(d.stage)||!Array.isArray(d.pads)||d.pads.length!==2||!Array.isArray(d.goals)||d.goals.length!==2||!d.goals.every(dawnPoint)||!dawnInteger(d.resets,0,100)||!dawnInteger(d.dwellMs,0,1000)||!(d.intermissionEndsAt===null||dawnNumber(d.intermissionEndsAt,0,1e16)))return false;
+ for(const p of d.pads)if(!dawnObject(p)||!dawnExact(p,'id,slot,point,radius,heldMs,requiredMs')||!['near','far','left','right'].includes(p.id)||!dawnInteger(p.slot,0,1)||!dawnPoint(p.point)||p.radius!==3.5||!dawnInteger(p.heldMs,0,2000)||p.requiredMs!==2000)return false;
+ const g=d.gate;return dawnObject(g)&&dawnExact(g,'point,h,width,depth,open,occupied,until')&&dawnPoint(g.point)&&dawnNumber(g.h,-Math.PI,Math.PI)&&g.width===20&&g.depth===2&&typeof g.open==='boolean'&&typeof g.occupied==='boolean'&&(g.until===null||dawnNumber(g.until,0,1e16))&&r.players.every(p=>p.role===(p.slot===d.holderSlot?'holder':'traveler'));
+});}

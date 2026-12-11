@@ -141,7 +141,7 @@ try{
 
  await h.test('11 兩個獨立context由真DOM建房加房，全員需原始操控回中650ms後準備',async()=>{
   await fill(a,'aster-games-name','雙控甲');await action(a,'aster-games-create');await a.until(`${roomExpression}?.phase==='lobby'`,180000);const code=await a.evaluate(`${roomExpression}.code`);room=h.app.gamesService.rooms.get(code);assert.ok(room);assert.equal(room.mode,'dual');assert.equal(room.players.size,1);assert.equal(await a.evaluate('document.getElementById("aster-games-start").disabled'),true);
-  await catalog(b,'dual');await fill(b,'aster-games-name','雙控乙');await fill(b,'aster-games-code',code);await action(b,'aster-games-join');for(const p of h.pages)await p.until(`${roomExpression}.players.length===2`);assert.equal(room.players.size,2);assert.deepEqual([...room.players.values()].map(p=>h.app.gamesService.role(room,p)),['steer','pedals']);
+  await catalog(b,'dual');await fill(b,'aster-games-name','雙控乙');await fill(b,'aster-games-code',code);await action(b,'aster-games-join');await b.until('__gp.asterGames.active&&!__gp.asterGames.busy&&__gp.asterGames.client.status==="connected"&&__gp.asterGames.client.room?.phase==="lobby"',180000);for(const p of h.pages)await p.until(`${roomExpression}.players.length===2`);assert.equal(room.players.size,2);assert.deepEqual([...room.players.values()].map(p=>h.app.gamesService.role(room,p)),['steer','pedals']);
   const held=await heldConfirmRejected(a,'aster-games-ready');assert.equal(await a.evaluate(`${selfExpression}.ready`),false);const start=await readyAndStart(h.pages);await h.shot(a,'dual-running-panel.png');return{humans:2,actors:room.actors.map(a=>a.id),held,...start};
  });
 

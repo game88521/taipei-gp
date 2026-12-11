@@ -245,9 +245,12 @@ export interface CityStream {
   readonly avgMs: number;
   readonly workYields: number;
   readonly cancelled: number;
+  readonly suspended: boolean;
   readonly farLod?:PrismCityLodStats|null;
   tick(dt: number): void;
   update(x: number, z: number, r: number, heading?: number, speed?: number): void;
+  suspend(): void;
+  resume(x: number, z: number, r: number): void;
   /** 停止串流與背景下載；場景的 GPU 資源由擁有者釋放。 */
   dispose(): void;
 }
@@ -255,9 +258,15 @@ export interface CityStream {
 /** opts.all：一次載入全部區塊、不卸載（自動測試是同步模擬，等不到背景載入）；cx, cz：開場先載入哪一帶 */
 export async function loadCity(scene: THREE.Scene, t: Track, q: Quality, opts: { all?: boolean; cx: number; cz: number; signal?: AbortSignal }): Promise<{ data: CityData; landmarks: Landmark[]; breakables: Breakables; raceHide: THREE.Object3D[]; cull: (x: number, z: number, r: number) => void; filler: Filler; elev: ElevatedHits; trains: Trains; marketSpots: [number, number][]; collider: Collider; stream: CityStream; surface: Surface; tunnels: TunnelHits }> {
   let stopped = false, completed = false, tilePool: TilePool | null = null;
+  let suspended: { wait: Promise<void>; wake: () => void } | null = null;
   let farLod:ReturnType<typeof buildPrismCityLod>|null=null;
-  const stop = () => { stopped = true; tilePool?.dispose(); };
+  const stop = () => { stopped = true; suspended?.wake(); suspended = null; tilePool?.dispose(); };
   const checkActive = () => { if (stopped || opts.signal?.aborted) throw new DOMException('城市載入已取消。', 'AbortError'); };
+  const waitForResume = async (signal?: AbortSignal) => {
+    while (suspended) await suspended.wait;
+    checkActive();
+    checkStreamingSignal(signal);
+  };
   const stage = async (label: string, fraction: number) => { checkActive(); await loadingStage(label, fraction); checkActive(); };
   opts.signal?.addEventListener('abort', stop, { once: true });
   try {
@@ -431,7 +440,15 @@ export async function loadCity(scene: THREE.Scene, t: Track, q: Quality, opts: {
       signal?.addEventListener('abort', finish, { once: true });
       frameId = requestAnimationFrame(finish);
     }));
-  const slice = async (signal?: AbortSignal) => { checkActive(); await workBudget.checkpoint(signal); checkActive(); };
+  const slice = async (signal?: AbortSignal) => {
+    checkActive();
+    if (!suspended) await workBudget.checkpoint(signal);
+    if (suspended) {
+      await waitForResume(signal);
+      workBudget.restart();
+    }
+    checkActive();
+  };
 
   // 區塊的計算（外牆、屋頂、招牌的頂點…）在背景執行緒做（tilegen.ts、tileworker.ts），這裡只建網格
   const pool = tilePool = new TilePool({
@@ -579,6 +596,7 @@ export async function loadCity(scene: THREE.Scene, t: Track, q: Quality, opts: {
     checkActive();
     checkStreamingSignal(signal);
     const out = await (pre ?? pool.run(tileUrl(i), i, signal));
+    if (suspended) await waitForResume(signal);
     checkActive();
     checkStreamingSignal(signal);
     if (loaded.has(i)) return;
@@ -588,6 +606,10 @@ export async function loadCity(scene: THREE.Scene, t: Track, q: Quality, opts: {
     try {
       const result = await buildTile(out, i, group, center(i), signal);
       cl = result.cull;
+      if (suspended) {
+        await waitForResume(signal);
+        workBudget.restart();
+      }
       checkActive(); checkStreamingSignal(signal);
       result.commit();
       scene.add(group);
@@ -632,6 +654,9 @@ export async function loadCity(scene: THREE.Scene, t: Track, q: Quality, opts: {
         return task;
       };
       while (want.length && !stopped) {
+        if (suspended) await suspended.wait;
+        if (stopped || !want.length) break;
+        if (suspended) continue;
         const i = want.shift()!;
         if (loaded.has(i) || !needed.has(i)) continue;
         const task = ask(i);
@@ -657,10 +682,11 @@ export async function loadCity(scene: THREE.Scene, t: Track, q: Quality, opts: {
     get avgMs() { return built ? workBudget.busyMs / built : 0; }, // 測試用：CPU工作時間，不含等待下一格。
     get workYields() { return workBudget.yields; },
     get cancelled() { return cancelled; },
+    get suspended() { return suspended !== null; },
     get farLod() { return farLod?.stats??null; },
     /** 每格呼叫：新區塊長起來的動畫 */
     tick(dt: number) {
-      if (stopped) return;
+      if (stopped || suspended) return;
       for (let k = growing.length - 1; k >= 0; k--) {
         const it = growing[k];
         it.t += dt;
@@ -671,7 +697,7 @@ export async function loadCity(scene: THREE.Scene, t: Track, q: Quality, opts: {
     },
     /** 每 0.4 秒呼叫：x, z = 鏡頭位置、r = 可視距離 */
     update(x: number, z: number, r: number, heading?: number, speed?: number) {
-      if (keepAll || stopped) return;
+      if (keepAll || stopped || suspended) return;
       const now = performance.now(), previous = previousPosition;
       previousPosition = { x, z, at: now };
       let motion: { heading: number; speed: number } | undefined;
@@ -689,6 +715,20 @@ export async function loadCity(scene: THREE.Scene, t: Track, q: Quality, opts: {
       // 近處也分細批，避免用25ms整批搶占一個60FPS畫面。
       workBudget.milliseconds = want.length && d2(want[0], x, z) < (S * 1.2) ** 2 ? CITY_URGENT_BUILD_BUDGET_MS : CITY_BUILD_BUDGET_MS;
       void pump();
+    },
+    suspend() {
+      if (stopped || suspended) return;
+      let wake!: () => void;
+      const wait = new Promise<void>(resolve => { wake = resolve; });
+      suspended = { wait, wake };
+    },
+    resume(x: number, z: number, r: number) {
+      const paused = suspended;
+      if (!paused) return;
+      suspended = null;
+      previousPosition = null;
+      // Replan before waking tiles so obsolete jobs can be cancelled before committing.
+      try { stream.update(x, z, r); } finally { paused.wake(); }
     },
     dispose() {
       stop();

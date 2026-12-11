@@ -1,4 +1,5 @@
 /** Rex <game88521@gmail.com>. Local measurement only; never advances simulation or consumes its random stream. */
+import { dawnFrameBudget, DawnPhaseCpu, type DawnCpuReport } from './dawn-perf';
 export type PerformanceExclusion='hidden'|'menu'|'map'|'inactive'|'invalidDelta';
 export interface PerformanceContext{mode:string;track:string;quality:string;fpsCap:number;viewportWidth:number;viewportHeight:number;dpr:number;bufferWidth:number;bufferHeight:number;effectiveScale:number;players:number;streamLoaded:number;streamPending:number}
 export interface PerformanceMeta{scope:'main'|'multiplayer';sourceEntry:string;label:string;context:PerformanceContext}
@@ -9,7 +10,7 @@ export interface PerformanceSegment{index:number;startActiveMs:number;endActiveM
 export interface PerformanceRow extends PerformanceMetrics{seconds:number;activeStartMs:number;activeEndMs:number;longFrames:number}
 export type PerformanceStopReason='recording'|'manual'|'limit'|'restart'|'dispose';
 export interface PerformanceSummary{v:2;id:string;at:string;atMs:number;meta:PerformanceMeta;startContext:PerformanceContext;endContext:PerformanceContext;contextChanged:boolean;totals:PerformanceTotals;segments:PerformanceSegment[];rowsTruncated:boolean;stopReason:PerformanceStopReason}
-export interface PerformanceReport{v:2;recording:boolean;samples:PerformanceRow[];summary:PerformanceSummary|null;note:string;p95Method:'histogram-1ms-upper-bound';renderCpuMethod:'draw-submission-cpu';limits:{wallMs:number;rows:number;segments:number}}
+export interface PerformanceReport{v:2;recording:boolean;samples:PerformanceRow[];summary:PerformanceSummary|null;phaseCpu:DawnCpuReport;note:string;p95Method:'histogram-1ms-upper-bound';renderCpuMethod:'draw-submission-cpu';limits:{wallMs:number;rows:number;segments:number}}
 export const PERFORMANCE_WALL_LIMIT_MS=3_600_000,PERFORMANCE_ROW_LIMIT=3600,PERFORMANCE_SEGMENT_MS=300_000,PERFORMANCE_SEGMENT_LIMIT=12;
 const MAX_DELTA_MS=2000,MAX_CPU_MS=60_000,EXCLUSIONS:readonly PerformanceExclusion[]=['hidden','menu','map','inactive','invalidDelta'];
 const CONTEXT_STRINGS=['mode','track','quality']as const,CONTEXT_NUMBERS=['fpsCap','viewportWidth','viewportHeight','dpr','bufferWidth','bufferHeight','effectiveScale','players','streamLoaded','streamPending']as const;
@@ -33,6 +34,7 @@ class MetricWindow{
  snapshot():PerformanceMetrics{let p95Ms:number|null=null;if(this.callbacks){const target=Math.ceil(this.callbacks*.95);let n=0;for(let i=1;i<this.histogram.length;i++){n+=this.histogram[i];if(n>=target){p95Ms=i;break;}}}return{acceptedMs:this.acceptedMs,callbacks:this.callbacks,draws:this.draws,callbackFps:this.acceptedMs?this.callbacks*1000/this.acceptedMs:0,renderFps:this.acceptedMs?this.draws*1000/this.acceptedMs:0,p95Ms,longFrames50:this.longFrames50,longFrames100:this.longFrames100,maxDeltaMs:this.maxDeltaMs,renderCpuSamples:this.renderCpuSamples,renderCpuTotalMs:this.renderCpuTotalMs,renderCpuMeanMs:this.renderCpuSamples?this.renderCpuTotalMs/this.renderCpuSamples:null,renderCpuMaxMs:this.renderCpuSamples?this.renderCpuMaxMs:null,calls:this.calls,triangles:this.triangles,geometries:this.geometries,textures:this.textures,heapBytes:this.heapBytes};}
 }
 export class ExpeditionPerformance{
+ readonly phaseCpu = new DawnPhaseCpu();
  private running=false;private currentWindow=new MetricWindow();private all=new MetricWindow();private segmentWindows=new Map<number,MetricWindow>();private storedRows:PerformanceRow[]=[];private rowStart=0;private truncated=false;
  private reason:PerformanceExclusion|null=null;private skipBoundary=false;private lastClock=-Infinity;private startAt=0;private lastAt=0;private lastSampleAt:number|null=null;private wallMs=0;private activeWallMs=0;private excludedMs=excluded();private rejectedSamples=0;private boundarySkipped=0;
  private meta:PerformanceMeta={scope:'main',sourceEntry:'',label:'',context:defaultContext()};private context=defaultContext();private startContext=defaultContext();private changedContext=false;private id='';private atMs=0;private stopReason:PerformanceStopReason='manual';private finished:PerformanceSummary|null=null;
@@ -40,7 +42,7 @@ export class ExpeditionPerformance{
  get recording(){return this.running;}
  get rows(){return this.storedRows.map(r=>({...r}));}
  private now(){let value:number;try{value=this.clock();}catch{value=this.lastClock;}if(Number.isFinite(value))this.lastClock=Math.max(this.lastClock,value);if(!Number.isFinite(this.lastClock))this.lastClock=0;return this.lastClock;}
- start(meta?:PerformanceMeta){if(this.running)this.finish('restart');const t=this.now();this.running=true;this.currentWindow=new MetricWindow();this.all=new MetricWindow();this.segmentWindows.clear();this.storedRows=[];this.rowStart=0;this.truncated=false;this.reason=null;this.skipBoundary=false;this.startAt=this.lastAt=t;this.lastSampleAt=null;this.wallMs=this.activeWallMs=this.rejectedSamples=this.boundarySkipped=0;this.excludedMs=excluded();this.context=normalizeContext(meta?.context??this.context);this.startContext={...this.context};this.meta={scope:meta?.scope==='multiplayer'?'multiplayer':'main',sourceEntry:validEntry(meta?.sourceEntry)?meta.sourceEntry:'',label:cleanText(meta?.label,40),context:{...this.context}};this.changedContext=false;this.id=measurementId();this.atMs=Date.now();this.stopReason='recording';this.finished=null;}
+ start(meta?:PerformanceMeta){if(this.running)this.finish('restart');const t=this.now();this.phaseCpu.reset();this.phaseCpu.setEnabled(true);this.running=true;this.currentWindow=new MetricWindow();this.all=new MetricWindow();this.segmentWindows.clear();this.storedRows=[];this.rowStart=0;this.truncated=false;this.reason=null;this.skipBoundary=false;this.startAt=this.lastAt=t;this.lastSampleAt=null;this.wallMs=this.activeWallMs=this.rejectedSamples=this.boundarySkipped=0;this.excludedMs=excluded();this.context=normalizeContext(meta?.context??this.context);this.startContext={...this.context};this.meta={scope:meta?.scope==='multiplayer'?'multiplayer':'main',sourceEntry:validEntry(meta?.sourceEntry)?meta.sourceEntry:'',label:cleanText(meta?.label,40),context:{...this.context}};this.changedContext=false;this.id=measurementId();this.atMs=Date.now();this.stopReason='recording';this.finished=null;}
  /** Wall intervals are accounted once, independently from accepted callback deltas. */
  private advance(t:number,override?:PerformanceExclusion){const end=Math.min(t,this.startAt+PERFORMANCE_WALL_LIMIT_MS),delta=Math.max(0,end-this.lastAt);if(override??this.reason)this.excludedMs[(override??this.reason)!]+=delta;else this.activeWallMs+=delta;this.wallMs+=delta;this.lastAt=end;return t>=this.startAt+PERFORMANCE_WALL_LIMIT_MS;}
  activity(reason:PerformanceExclusion|null){if(!this.running)return;const limit=this.advance(this.now());if(limit){this.finish('limit',false);return;}if(reason!==this.reason){this.reason=reason;this.skipBoundary=true;}}
@@ -57,10 +59,10 @@ export class ExpeditionPerformance{
  }
  private flush(){if(!this.currentWindow.callbacks)return;const m=this.currentWindow.snapshot(),end=this.rowStart+m.acceptedMs;if(this.storedRows.length<PERFORMANCE_ROW_LIMIT)this.storedRows.push({...m,seconds:m.acceptedMs/1000,activeStartMs:this.rowStart,activeEndMs:end,longFrames:m.longFrames50});else this.truncated=true;this.rowStart=end;this.currentWindow=new MetricWindow();}
  stop(reason:'manual'|'dispose'='manual'){if(!this.running)return;this.finish(reason);}
- private finish(reason:PerformanceStopReason,sync=true){if(!this.running)return;if(sync&&this.advance(this.now()))reason='limit';this.flush();this.running=false;this.stopReason=reason;this.finished=this.snapshot();}
+ private finish(reason:PerformanceStopReason,sync=true){if(!this.running)return;if(sync&&this.advance(this.now()))reason='limit';this.flush();this.phaseCpu.setEnabled(false);this.running=false;this.stopReason=reason;this.finished=this.snapshot();}
  private snapshot():PerformanceSummary{const segments:PerformanceSegment[]=[],length=Math.min(PERFORMANCE_SEGMENT_LIMIT,Math.ceil(this.activeWallMs/PERFORMANCE_SEGMENT_MS));for(let index=0;index<length;index++)segments.push({index,startActiveMs:index*PERFORMANCE_SEGMENT_MS,endActiveMs:Math.min(this.activeWallMs,(index+1)*PERFORMANCE_SEGMENT_MS),metrics:(this.segmentWindows.get(index)??new MetricWindow()).snapshot()});if(!length&&this.all.callbacks)segments.push({index:0,startActiveMs:0,endActiveMs:0,metrics:(this.segmentWindows.get(0)??new MetricWindow()).snapshot()});return{v:2,id:this.id,at:new Date(this.atMs).toISOString(),atMs:this.atMs,meta:{...this.meta,context:{...this.meta.context}},startContext:{...this.startContext},endContext:{...this.context},contextChanged:this.changedContext,totals:{...this.all.snapshot(),wallMs:this.wallMs,activeWallMs:this.activeWallMs,excludedMs:{...this.excludedMs},rejectedSamples:this.rejectedSamples,boundarySkipped:this.boundarySkipped},segments,rowsTruncated:this.truncated,stopReason:this.stopReason};}
  summary():PerformanceSummary|null{if(!this.id)return null;if(this.running&&this.advance(this.now()))this.finish('limit',false);const value=this.finished??this.snapshot();return structuredClone(value);}
- report():PerformanceReport{const summary=this.summary();return{v:2,recording:this.running,samples:this.rows,summary,note:'最多60分鐘 wall與3600個約一秒視窗。wall／排除時間依單調時鐘，FPS只涵蓋acceptedMs；須同看採樣覆蓋與跳過次數。5分鐘段依activeWall落點，邊界可差一格callback。p95為全程／分段各自1ms桶的上界估計，不平均視窗p95。renderCpuMs只量實際draw提交CPU，非GPU；GPU計數不是顯示記憶體，未量溫度或耗電。',p95Method:'histogram-1ms-upper-bound',renderCpuMethod:'draw-submission-cpu',limits:{wallMs:PERFORMANCE_WALL_LIMIT_MS,rows:PERFORMANCE_ROW_LIMIT,segments:PERFORMANCE_SEGMENT_LIMIT}};}
+ report():PerformanceReport{const summary=this.summary();return{v:2,recording:this.running,samples:this.rows,summary,phaseCpu:this.phaseCpu.report(),note:'最多60分鐘 wall與3600個約一秒視窗。wall／排除時間依單調時鐘，FPS只涵蓋acceptedMs；須同看採樣覆蓋與跳過次數。5分鐘段依activeWall落點，邊界可差一格callback。p95為全程／分段各自1ms桶的上界估計，不平均視窗p95。renderCpuMs只量實際draw提交CPU，非GPU；GPU計數不是顯示記憶體，未量溫度或耗電。',p95Method:'histogram-1ms-upper-bound',renderCpuMethod:'draw-submission-cpu',limits:{wallMs:PERFORMANCE_WALL_LIMIT_MS,rows:PERFORMANCE_ROW_LIMIT,segments:PERFORMANCE_SEGMENT_LIMIT}};}
 }
 const object=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.getPrototypeOf(v)===Object.prototype;
 const exact=(v:Record<string,unknown>,keys:readonly string[])=>Object.keys(v).length===keys.length&&Object.keys(v).every(k=>keys.includes(k));
@@ -98,7 +100,15 @@ export function parsePerformanceSummary(value:unknown):PerformanceSummary|null{
 }
 /** Only render resolution changes; the simulation and input clocks stay untouched. */
 export class ExpeditionResolution {
-  scale=1;private time=0;private count=0;private slow=0;private fast=0;
-  reset(){this.time=this.count=this.slow=this.fast=0;this.scale=1;}
-  sample(seconds:number,active:boolean){if(!active||!Number.isFinite(seconds)||seconds<=0||seconds>.5){this.time=this.count=0;return false;}this.time+=seconds;this.count++;if(this.time<3)return false;const ms=this.time/this.count*1000;this.time=this.count=0;this.slow=ms>29?this.slow+1:0;this.fast=ms<19?this.fast+1:0;const before=this.scale;if(this.slow>=2){this.scale=Math.max(.65,+(this.scale-.1).toFixed(2));this.slow=0;}else if(this.fast>=5){this.scale=Math.min(1,+(this.scale+.05).toFixed(2));this.fast=0;}return before!==this.scale;}
+  scale=1;private time=0;private count=0;private slow=0;private fast=0;private target=60;
+  reset(){this.time=this.count=this.slow=this.fast=0;this.scale=1;this.target=60;}
+  sample(seconds:number,active:boolean,cap=60){
+    const budget=dawnFrameBudget(cap);
+    if(this.target!==budget.target){this.time=this.count=this.slow=this.fast=0;this.target=budget.target;}
+    if(!active||!Number.isFinite(seconds)||seconds<=0||seconds>.5){this.time=this.count=this.slow=this.fast=0;return false;}
+    this.time+=seconds;this.count++;if(this.time<3)return false;
+    const ms=this.time/this.count*1000;this.time=this.count=0;
+    this.slow=ms>budget.resolutionSlowMs?this.slow+1:0;this.fast=ms<budget.resolutionFastMs?this.fast+1:0;
+    const before=this.scale;if(this.slow>=2){this.scale=Math.max(.65,+(this.scale-.1).toFixed(2));this.slow=0;}else if(this.fast>=5){this.scale=Math.min(1,+(this.scale+.05).toFixed(2));this.fast=0;}return before!==this.scale;
+  }
 }

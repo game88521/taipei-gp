@@ -26,6 +26,6 @@ export const mountMultiplayerReplay: Mount = getClient => {
   fetchButton.onclick=()=>{void load('fetch');}; sync();
   return {
     get diagnostics(){return api?.diagnostics??null;},get current(){return api?.current??null;}, get active(){return api?.active??false;}, get ready(){return api?.ready??false;}, get at(){return api?.at??0;},
-    seek(at:number){api?.seek(at);}, async play(value){const mounted=await load('api');if(!mounted)throw Error(loader.error||'回放工具尚未載入。');return mounted.play(value);},
+    seek(at:number){api?.seek(at);}, async play(value){const mounted=await load('api');if(!mounted)throw Error(loader.error||'回放工具尚未載入。');return mounted.play(value);},async select(value:unknown){const mounted=await load('api');return mounted?mounted.select(value):false;},
   };
 };

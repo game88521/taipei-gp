@@ -1,3 +1,4 @@
+import {dawnTask} from './dawn-task-probe';
 import { CITY_RACE_VERSION, CITY_RACE_KEY, parseCityRaceRoom, type CityRaceRoom, type CityRaceInput } from '../shared/summit-city-race';
 import {CityServiceWait} from './prism-city-entry';
 import { coopEndpoint } from './nexus-coop-client';
@@ -23,7 +24,7 @@ export class SummitCityRaceClient {
       const finish=(error?:Error)=>{if(settled)return;settled=true;if(this.timer)clearTimeout(this.timer);this.timer=null;this.pendingCancel=null;error?reject(error):resolve();};this.pendingCancel=()=>finish(new Error('已取消城市競速連線'));
       const fail=(error:Error,terminal=false)=>{this.message=error.message;finish(error);if(terminal){this.wanted=false;this.stopRetry();this.room=null;this.status='closed';}socket.close();this.changed();};
       this.timer=setTimeout(()=>fail(new Error('城市競速服務尚未回應；可取消或稍後重試。')),Math.min(8000,this.retryUntil?Math.max(100,this.retryUntil-Date.now()):8000));
-      socket.onmessage=event=>{if(this.socket!==socket||generation!==this.generation||typeof event.data!=='string'||event.data.length>2*1024*1024)return;let m:Record<string,unknown>;try{m=JSON.parse(event.data);if(!m||typeof m!=='object')return;}catch{return;}
+      socket.onmessage=event=>{if(this.socket!==socket||generation!==this.generation||typeof event.data!=='string'||event.data.length>2*1024*1024)return;let m:Record<string,unknown>;try{m=dawnTask('network',()=>JSON.parse(event.data));if(!m||typeof m!=='object')return;}catch{return;}
         if(m.type==='hello'){if(opened)return;if(m.v!==CITY_RACE_VERSION){fail(new Error('城市競速版本不相容，請更新前後端後重新加入。'),true);return;}opened=true;committed();this.send({type:kind,v:CITY_RACE_VERSION,name,code,challenge,collisions,...kind==='resume'?{code:this.seat!.code,selfId:this.seat!.selfId,token:this.seat!.token}:{}});}
         else if(opened&&!settled&&m.type==='welcome'){
           try{const room=parseCityRaceRoom(m.room);if(!room||typeof m.selfId!=='string'||!room.players.some(p=>p.id===m.selfId)||typeof m.token!=='string'||!/^[a-f0-9]{64}$/.test(m.token))throw Error('城市競速席位資料無效');this.validate(room);this.room=room;this.selfId=m.selfId;this.seq=room.players.find(p=>p.id===this.selfId)!.ack;this.offset=room.serverTime-Date.now();this.seat={endpoint:this.endpoint,code:room.code,selfId:this.selfId,token:m.token};try{this.storage?.setItem(CITY_RACE_KEY,JSON.stringify(this.seat));}catch{}admitted=true;this.stopRetry();this.status='connected';this.message=m.resumed?'已續接原城市競速席位。':'已確認真路網與相同路層；本房由伺服器計算車況及成績。';finish();this.changed();}catch(e){fail(e as Error,true);}

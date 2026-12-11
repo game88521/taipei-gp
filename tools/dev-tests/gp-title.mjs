@@ -15,5 +15,12 @@ await send('Page.navigate', { url: origin + '/?' + url });
 let t = '';
 for (let k = 0; k < +tmo; k++) { await new Promise(r => setTimeout(r, 1000)); t = await ev('document.title'); if (t && t.startsWith(prefix)) break; }
 console.log(t); console.log('aiHits', await ev('window.__gp?.field?.aiHits'));
+let dawnReportValid=true;
+if(new URLSearchParams(url).has('gp')){
+  const report=await ev('(()=>{const r=window.__gp?.dawnLatestGpReport;return r?{type:r.type,id:r.id,at:r.at,conditionStatus:r.conditionStatus,laps:r.context.laps,drivers:r.drivers.length,observedLaps:r.drivers.reduce((n,d)=>n+d.laps.length,0)}:null;})()');
+  dawnReportValid=report?.type==='taipei-gp-dawn-gp-report'&&/^[a-f0-9]{24}$/.test(report.id)&&Number.isSafeInteger(report.at)&&report.at>1e12&&report.conditionStatus==='stable'&&report.drivers>1&&report.observedLaps>=report.laps;
+  console.log('dawnGpReport',JSON.stringify(report));
+  if(!dawnReportValid)console.error('實際BOT大獎賽未產生完整的本場賽後報告。');
+}
 if (!t?.startsWith(prefix)) console.error(`等待 ${prefix} 結果逾時（${tmo} 秒）`);
-process.exit(exceptions === 0 && t?.startsWith(prefix) ? 0 : 1);
+process.exit(exceptions === 0 && t?.startsWith(prefix) && dawnReportValid ? 0 : 1);

@@ -1,17 +1,35 @@
 /** Rex <game88521@gmail.com>. Local built UI -> CDP HTTP relay -> real API handlers -> stateful Redis REST stand-in. */
 import assert from 'node:assert/strict';
+import {setTimeout as delay} from 'node:timers/promises';
 import {FrontierBrowserHarness,ORIGIN,focus,click,set,protectedSave} from './frontier-browser-harness.mjs';
 import {startLanternApi} from './lantern-api-harness.mjs';
 const PRIVATE_KEY='taipei-gp-lantern-private-sync-v1';
 const files=['src/lantern-cloud-ui.ts','src/lantern-cloud-client.ts','src/lantern-weekly-ui.ts','src/lantern-weekly-run.ts','src/leaderboard-ui.ts','src/lantern-online.css','src/atlas-platform.ts','api/cloud.js','api/weekly.js','api/leaderboard.js','server/lantern-persistence.mjs','shared/lantern-weekly.ts'];
-let api,error;const requests=[];
-const h=new FrontierBrowserHarness('lantern-online-browser',new URL(import.meta.url),files,{server:{autoTick:false},interceptPatterns:['cloud','weekly','leaderboard'].map(path=>({urlPattern:ORIGIN+'/api/'+path+'*'})),interceptRequest:async(page,{requestId,request})=>{
+let api,error,heldRequest;const requests=[],failuresByPage=new WeakMap();
+function observeRelayFailures(page){
+ const failures=new Map();failuresByPage.set(page,failures);
+ page.on('Network.loadingFailed',event=>{failures.set(event.requestId,event);if(failures.size>256)failures.delete(failures.keys().next().value);});
+}
+const h=new FrontierBrowserHarness('lantern-online-browser',new URL(import.meta.url),files,{server:{autoTick:false},beforeNavigate:observeRelayFailures,interceptPatterns:['cloud','weekly','leaderboard'].map(path=>({urlPattern:ORIGIN+'/api/'+path+'*'})),interceptRequest:async(page,{requestId,networkId,request})=>{
  const url=new URL(request.url);if(url.origin!==ORIGIN||!['/api/cloud','/api/weekly','/api/leaderboard'].includes(url.pathname))return false;
  const headers={};for(const[key,value]of Object.entries(request.headers))if(['content-type','authorization','x-sync-account','idempotency-key'].includes(key.toLowerCase()))headers[key]=value;
  const reply=await fetch(api.origin+url.pathname+url.search,{method:request.method,headers,...request.postData===undefined?{}:{body:request.postData}}),body=await reply.text();
  let action='';try{action=JSON.parse(request.postData??'{}').action??'';}catch{}
  requests.push({path:url.pathname,method:request.method,status:reply.status,action,track:url.searchParams.get('track'),rules:url.searchParams.get('rules')});
- await page.send('Fetch.fulfillRequest',{requestId,responseCode:reply.status,responseHeaders:[{name:'Content-Type',value:'application/json; charset=utf-8'},{name:'Cache-Control',value:'no-store'}],body:Buffer.from(body).toString('base64')},{requestId,responseCode:reply.status,body:'[REDACTED local API response]'});return true;
+ if(heldRequest&&url.pathname==='/api/leaderboard'&&url.searchParams.get('dawn-test-abort')==='1'){
+  heldRequest.arrived={requestId,networkId};await heldRequest.release;
+ }
+ try{
+  await page.send('Fetch.fulfillRequest',{requestId,responseCode:reply.status,responseHeaders:[{name:'Content-Type',value:'application/json; charset=utf-8'},{name:'Cache-Control',value:'no-store'}],body:Buffer.from(body).toString('base64')},{requestId,responseCode:reply.status,body:'[REDACTED local API response]'});
+ }catch(error){
+  if(!networkId||!String(error).endsWith('{"code":-32602,"message":"Invalid InterceptionId."}'))throw error;
+  const failures=failuresByPage.get(page);
+  for(let i=0;i<10&&!failures?.has(networkId);i++)await delay(25);
+  const failed=failures?.get(networkId);
+  if(failed?.canceled!==true||failed.errorText!=='net::ERR_ABORTED')throw error;
+  (h.report.canceledRelayResponses??=[]).push({page:page.label,requestId,networkId,path:url.pathname,method:request.method,canceled:true,errorText:failed.errorText});
+ }
+ return true;
 }});
 const settled=p=>p.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
 async function press(p,id){await p.evaluate(`document.getElementById(${JSON.stringify(id)}).scrollIntoView({block:'center',inline:'nearest'})`);const q=await p.evaluate(`(()=>{const e=document.getElementById(${JSON.stringify(id)}),r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,hit=document.elementFromPoint(x,y);return{x,y,okay:!e.disabled&&(hit===e||e.contains(hit))};})()`);assert.equal(q.okay,true,id+' reachable');await p.send('Input.dispatchMouseEvent',{type:'mousePressed',x:q.x,y:q.y,button:'left',clickCount:1});await p.send('Input.dispatchMouseEvent',{type:'mouseReleased',x:q.x,y:q.y,button:'left',clickCount:1});}
@@ -77,5 +95,21 @@ try{
  await h.test('從好友盃真連結進入並啟用挑戰，沒有有效圈時無法提交',async()=>{
   const href=await p.evaluate('document.querySelector("#lantern-weekly-result ol a[href]").href'),url=new URL(href);assert.equal(url.origin,ORIGIN);url.searchParams.set('q','low');url.searchParams.set('notraffic','');await focus(p);await p.send('Page.navigate',{url:url.href});await p.until('!!window.__gp&&!document.getElementById("btn-start").disabled&&!!document.getElementById("lantern-weekly-arm")',180000);
   await click(p,'lantern-weekly-arm');await p.until('document.getElementById("lantern-weekly-run-status").textContent.includes("已啟用")');assert.equal(await p.evaluate('document.getElementById("lantern-weekly-submit").disabled'),true);const submissions=requests.filter(r=>r.path==='/api/weekly'&&r.action==='submit').length;await p.evaluate('document.getElementById("lantern-weekly-submit").click()');assert.equal(requests.filter(r=>r.path==='/api/weekly'&&r.action==='submit').length,submissions);assert.ok(requests.some(r=>r.path==='/api/weekly'&&r.action==='start'&&r.status===201));await layouts(p,'weekly-run','#lantern-weekly-session');return{realInviteNavigation:true,serverAttemptArmed:true,validLapCompleted:false,submitDisabled:true,submissionRequestsWithoutLap:0};
+ });
+ await h.test('本機取消的榜單請求要有同一原生網路識別碼與 ERR_ABORTED',async()=>{
+  let release;heldRequest={arrived:null,release:new Promise(resolve=>{release=resolve;})};
+  try{
+   await p.evaluate(`(()=>{window.__lanternAbort=new AbortController();window.__lanternAbortResult=null;
+    fetch('/api/leaderboard?rules=classic&track=taipei&dawn-test-abort=1',{signal:__lanternAbort.signal})
+     .then(()=>{__lanternAbortResult='fulfilled';},error=>{__lanternAbortResult=error.name;});return true;})()`);
+   for(let i=0;i<200&&!heldRequest.arrived;i++)await delay(25);
+   const ids=heldRequest.arrived;assert.ok(ids?.networkId,'local relay received a real network request');
+   await p.evaluate('void __lanternAbort.abort()');await p.until('__lanternAbortResult!==null');
+   assert.equal(await p.evaluate('__lanternAbortResult'),'AbortError');
+   release();
+   for(let i=0;i<200&&!h.report.canceledRelayResponses?.some(row=>row.networkId===ids.networkId);i++)await delay(25);
+   const receipt=h.report.canceledRelayResponses?.find(row=>row.networkId===ids.networkId);
+   assert.equal(receipt?.requestId,ids.requestId);assert.equal(receipt?.errorText,'net::ERR_ABORTED');return receipt;
+  }finally{release();heldRequest=null;}
  });
 }catch(e){error=e;}finally{h.report.restRequests=requests;if(api){h.report.localApiCommandCount=api.trace.length;h.report.localApiEndpointUsed=true;}await h.finish(error);await api?.close();}

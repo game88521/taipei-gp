@@ -1,3 +1,4 @@
+import {setDawnTaskProbe} from './dawn-task-probe';
 import {mountAsterGames} from './aster-lazy-games';
 import {mountCedarDualPractice,mountCedarEscortBattle,mountCedarRides} from './cedar-lazy-games';
 import {mountCedarTeamOrienteer} from './cedar-lazy-orienteer';
@@ -69,6 +70,15 @@ import { PitLane, PIT, mountedAt } from './pitlane';
 import { setupInstall } from './install';
 import { PedZones } from './pedzone';
 import { bootProgress, bootDone, bootFail } from './boot';
+import {DawnScenePreparation,DawnStartupMetrics} from './dawn-startup';
+import {dawnTaskGuidance} from './dawn-task-guidance';
+import {mountDawnHide,mountDawnPuzzle,mountDawnBall} from './dawn-lazy-games';
+import {DawnSceneIsolation} from './dawn-scene-isolation';
+import {mountDawnDebrief} from './dawn-debrief-lazy';
+import {createDawnGpReport,type DawnGpReport,type DawnRaceContext} from './dawn-debrief';
+import {COOP_CITY_STAMP} from '../shared/nexus-coop';
+import {DawnMastery} from './dawn-mastery';
+import {mountDawnMastery} from './dawn-mastery-ui';
 import { buildEnvMap, makeComposer, setBloomScale, disposeComposer, applyShadowFlags as applyShadowFlagsIn } from './graphics';
 import { loadCity } from './city';
 import { makeF1, setTyre, TEAMS } from './f1model';
@@ -142,7 +152,10 @@ try { atlasInterruptedRestore=localStorage.getItem('taipei-gp-full-backup-pendin
 if(atlasInterruptedRestore) await (await import('./atlas-backup-ui')).recoverAtlasProfileIfNeeded();
 if (showSaveWriterConflict()) await new Promise<never>(() => {});
 if (showSaveRecovery()) await new Promise<never>(() => {});
-if (!CIRCUIT) prefetch('/data/city.json'); // 台北街景 3.7 MB：模組一跑起來就開始下載，不等後面建 WebGL、賽道、天空那段同步工作（實測約 2 秒）（各國賽道不載入街景）
+const DAWN_EAGER_SCENE=!!CIRCUIT||['bot','sim','alltiles','cam','view','prof','passport','coop'].some(key=>new URLSearchParams(location.search).has(key));
+const dawnStartup=new DawnStartupMetrics();
+let dawnHomeInteractive=false,dawnEntryTicket=0;
+if (!CIRCUIT&&DAWN_EAGER_SCENE) prefetch('/data/city.json'); // 台北街景 3.7 MB：模組一跑起來就開始下載，不等後面建 WebGL、賽道、天空那段同步工作（實測約 2 秒）（各國賽道不載入街景）
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 mountHudNotices($('hud'), $('warn'), $('gp-strategy'), $('rotate'));
 const writerNotice = $('save-writer-notice');
@@ -314,7 +327,7 @@ async function loadCircuitScene() {
   $('load-bar').parentElement!.style.display = 'none';
   refreshGarage();
   cityReady = true;
-  if (state === 'menu') showMenu(false);
+  if (state === 'menu'&&!dawnHomeInteractive) showMenu(false);
   bootDone();
 }
 // 自由駕駛上次停在哪（save.freePos）：開場先載入那一帶的街景，一進自由駕駛四周就有房子
@@ -322,19 +335,20 @@ const START_POS = !new URLSearchParams(location.search).has('bot') && validFreeP
 function validFreePos(p: { x: number; z: number; h: number } | undefined) { return !!p && [p.x, p.z, p.h].every(Number.isFinite) && Math.abs(p.x) < 20000 && Math.abs(p.z) < 20000; }
 /** 賽道先就緒；第一次選城市玩法時才建立任務、車流與行人。 */
 async function ensureStreetSystems(): Promise<boolean> {
-  await cityLoad;
+  const ticket=++dawnEntryTicket;
+  if(!await dawnCityScene.request(()=>ticket===dawnEntryTicket&&!document.hidden))return false;
   if (CIRCUIT || !prepareStreetSystems) { toast('城市內容尚未就緒，請重新載入後再試', 'bad'); return false; }
-  if (streetSystemsReady) return true;
-  if (streetSystemsJob) return streetSystemsJob;
+  if (streetSystemsReady) return ticket===dawnEntryTicket&&!document.hidden&&!ctxLostNow;
+  if (streetSystemsJob) return await streetSystemsJob&&ticket===dawnEntryTicket&&!document.hidden&&!ctxLostNow;
   $('street-loading').classList.remove('hidden');
   streetSystemsJob = (async () => {
     try { await prepareStreetSystems!(); streetSystemsReady = true; return true; }
     catch (error) { console.error('城市玩法準備失敗', error); toast('城市玩法準備失敗，請再次選擇重試', 'bad'); return false; }
     finally { $('street-loading').classList.add('hidden'); streetSystemsJob = null; }
   })();
-  return streetSystemsJob;
+  return await streetSystemsJob&&ticket===dawnEntryTicket&&!document.hidden&&!ctxLostNow;
 }
-const cityLoad = CIRCUIT ? loadCircuitScene() : loadCity(scene, track, Q, { all: ALL_TILES, cx: START_POS?.x ?? track.px[0], cz: START_POS?.z ?? track.pz[0] }).then(async (c) => {
+const dawnCityScene = new DawnScenePreparation(()=>CIRCUIT ? loadCircuitScene() : loadCity(scene, track, Q, { all: ALL_TILES, cx: START_POS?.x ?? track.px[0], cz: START_POS?.z ?? track.pz[0] }).then(async (c) => {
   await stage('建立碰撞與路網', 0.76);
   collider = c.collider;
   cityStream = c.stream;
@@ -415,22 +429,22 @@ const cityLoad = CIRCUIT ? loadCircuitScene() : loadCity(scene, track, Q, { all:
   try { await renderer.compileAsync(scene, camera); } catch { /* 不支援就照舊第一次畫時編 */ }
   for (const o of hidden) o.visible = false;
   hidden.length = 0; // 這個範圍會被之後的回呼（大地圖 onPick…）一直留著：不清掉的話，卸掉的城市區塊永遠放不掉
-  holdRender = false;
   await stage('完成', 1);
   $('load-bar').parentElement!.style.display = 'none';
   if (new URLSearchParams(location.search).has('prof')) document.title = 'PROF ' + marks.map(([l, ms]) => `${l}:${ms}`).join(' ');
   refreshGarage();
   applyShadowFlags();
   cityReady = true;
-  if (state === 'menu') showMenu(false);
+  if (state === 'menu'&&!dawnHomeInteractive) showMenu(false);
   bootDone(); // 載入畫面淡出，接上選單運鏡
 }).catch((e) => {
   bootDone();
   console.error(e);
   holdRender = false; // 街景載入失敗：至少把賽道畫出來
   cityReady = true; // 街景載入失敗也讓人能玩（只剩賽道）
-  $('menu-best').textContent = '街景載入失敗，請檢查網路後重新整理';
-});
+  $('menu-best').textContent = '城市場景未完成，可重新選擇玩法重試';
+  throw e;
+}),(loading,error)=>{if(loading){holdRender=true;$('street-loading').classList.remove('hidden');$('street-loading-progress').textContent='準備所選玩法的城市場景…';}else{holdRender=false;if(!error)dawnStartup.mark('mode-data-ready');$('street-loading').classList.add('hidden');if(error)toast('城市場景未完成，請重試。','bad');}});
 
 const carModel = makeF1(PLAYER_LIVERY); // 玩家：躍馬紅（紅白黑）
 carModel.root.userData.dynamic = true;
@@ -717,6 +731,10 @@ for (const id of ['opt-laps', 'opt-tyre', 'opt-rules', 'opt-gpwx', 'opt-diff', '
 type State = 'menu' | 'countdown' | 'race' | 'free' | 'paused' | 'qualifying' | 'settling' | 'results' | 'replay' | 'podium';
 let state: State = 'menu';
 let racingTools: RacingToolsUi | undefined;
+let dawnLatestGpReport:DawnGpReport|null=null,dawnGpInitial:DawnRaceContext|null=null,dawnGpChanged=false,dawnGpId='';
+function dawnGpContext():DawnRaceContext{return{circuit:CIRCUIT?.id??'taipei',stamp:trackStamp(track),physics:PHYSICS_VERSION+':'+[VMAX,ENGINE,BRAKE,GRIP0,GRIPK,GRIPMAX].join(','),rules:field.rules,difficulty:field.difficulty,laps:field.laps,assist:opts.assist};}
+function dawnNewGpId(){return Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toString(16).padStart(2,'0')).join('');}
+function observeDawnGpConditions(){if(dawnGpInitial&&(opts.assist!==dawnGpInitial.assist||field.rules!==dawnGpInitial.rules||field.difficulty!==dawnGpInitial.difficulty||field.laps!==dawnGpInitial.laps))dawnGpChanged=true;}
 let cedarTraining:CedarTraining|undefined;
 const cedarTtConditions=new CedarTtConditionLatch();
 let cedarVerificationIntent=0;
@@ -753,9 +771,10 @@ let cedarEscort:ReturnType<typeof mountCedarEscortBattle>|undefined;
 let cedarAsterReplay:ReturnType<typeof mountCedarAsterReplay>|undefined;
 let cedarOrienteer:ReturnType<typeof mountCedarTeamOrienteer>|undefined;
 let cedarRides:ReturnType<typeof mountCedarRides>|undefined;
-type CedarOwner='cedar-dual'|'cedar-escort'|'cedar-orienteer'|'cedar-rides';
-const cedarOtherBusy=(owner?:string)=>!!((owner!=='cedar-dual'&&(cedarDual?.active||cedarDual?.busy||cedarDual?.opened))||(owner!=='cedar-escort'&&(cedarEscort?.active||cedarEscort?.busy||cedarEscort?.opened))||(owner!=='cedar-orienteer'&&(cedarOrienteer?.active||cedarOrienteer?.busy||cedarOrienteer?.opened))||(owner!=='cedar-rides'&&(cedarRides?.active||cedarRides?.busy||cedarRides?.opened))||(owner!=='aster-replay'&&(cedarAsterReplay?.active||cedarAsterReplay?.opened||cedarAsterReplay?.busy)));
-const cedarDriving=()=>cedarDual?.active||cedarDual?.busy?cedarDual:cedarEscort?.active||cedarEscort?.busy?cedarEscort:cedarOrienteer?.active||cedarOrienteer?.busy?cedarOrienteer:cedarRides?.active||cedarRides?.busy?cedarRides:null;
+let dawnHide:ReturnType<typeof mountDawnHide>|undefined,dawnPuzzle:ReturnType<typeof mountDawnPuzzle>|undefined,dawnBall:ReturnType<typeof mountDawnBall>|undefined;
+type CedarOwner='cedar-dual'|'cedar-escort'|'cedar-orienteer'|'cedar-rides'|'dawn-hide'|'dawn-puzzle'|'dawn-ball';
+const cedarOtherBusy=(owner?:string)=>!!((owner!=='dawn-hide'&&(dawnHide?.active||dawnHide?.busy||dawnHide?.opened))||(owner!=='dawn-puzzle'&&(dawnPuzzle?.active||dawnPuzzle?.busy||dawnPuzzle?.opened))||(owner!=='dawn-ball'&&(dawnBall?.active||dawnBall?.busy||dawnBall?.opened))||(owner!=='cedar-dual'&&(cedarDual?.active||cedarDual?.busy||cedarDual?.opened))||(owner!=='cedar-escort'&&(cedarEscort?.active||cedarEscort?.busy||cedarEscort?.opened))||(owner!=='cedar-orienteer'&&(cedarOrienteer?.active||cedarOrienteer?.busy||cedarOrienteer?.opened))||(owner!=='cedar-rides'&&(cedarRides?.active||cedarRides?.busy||cedarRides?.opened))||(owner!=='aster-replay'&&(cedarAsterReplay?.active||cedarAsterReplay?.opened||cedarAsterReplay?.busy)));
+const cedarDriving=()=>dawnHide?.active||dawnHide?.busy?dawnHide:dawnPuzzle?.active||dawnPuzzle?.busy?dawnPuzzle:dawnBall?.active||dawnBall?.busy?dawnBall:cedarDual?.active||cedarDual?.busy?cedarDual:cedarEscort?.active||cedarEscort?.busy?cedarEscort:cedarOrienteer?.active||cedarOrienteer?.busy?cedarOrienteer:cedarRides?.active||cedarRides?.busy?cedarRides:null;
 
 let expeditionVehicleId:string|null=null;
 const expeditionOwned=()=>!!(cedarDriving()||cedarAsterReplay?.active||cedarAsterReplay?.opened||cedarAsterReplay?.busy||asterGames?.active||asterGames?.busy||expeditionSocial?.active||expeditionSocial?.busy||expeditionDuty?.active||expeditionDuty?.busy||frontierCityReplay?.active||frontierRally?.active||frontierRally?.busy||frontierTandemPractice?.active||frontierTandemPractice?.busy);
@@ -1147,7 +1166,7 @@ function setNav(x: number, z: number, nm?: string) {
   toast(`🧭 導航到 ${nm}`, '');
 }
 function updateNav(dt: number) {
-  if(expeditionOwned()){const route=cedarDriving()?.navInfo()??asterGames?.navInfo()??expeditionSocial?.navInfo()??expeditionDuty?.navInfo()??frontierRally?.navInfo();navArrows.update(route?.path??null,fcar.x,fcar.z,performance.now()/1000,route?.ys);cityGuidance.clear();$('nav-hud').style.display='none';return;}
+  if(expeditionOwned()){const owner=cedarDriving(),route=owner?.navInfo()??asterGames?.navInfo()??expeditionSocial?.navInfo()??expeditionDuty?.navInfo()??frontierRally?.navInfo();navArrows.update(route?.path??null,fcar.x,fcar.z,performance.now()/1000,route?.ys);const guidance=dawnTaskGuidance(route,owner?.mode??'task');showCityGuidance(guidance.path,guidance.ys,guidance.owner,guidance.label);$('taxi-guidance').style.display='none';return;}
   $('taxi-guidance').style.display = 'none';
   if (summitCityRace?.active) { const route = summitCityRace.navInfo(); navArrows.update(route?.path ?? null, fcar.x, fcar.z, performance.now() / 1000, route?.ys); cityGuidance.clear(); $('nav-hud').style.display = 'none'; return; }
   if (typeof summitDuty !== 'undefined' && summitDuty?.active) { const route = summitDuty.navInfo(); navArrows.update(route?.path ?? null, fcar.x, fcar.z, performance.now() / 1000, route?.ys); cityGuidance.clear(); $('nav-hud').style.display = 'none'; return; }
@@ -1249,7 +1268,7 @@ function renderPassport() {
     button.addEventListener('click', async () => {
       if (taxiOn() || streetRacing() || police?.active) { toast('先完成或放棄目前任務，再設定探索導航', ''); return; }
       if (!await ensureStreetSystems()) return;
-      await userStart();
+      if(!await userStart())return false;
       if (state !== 'free') { saveSeasonCheckpoint(); abandonTaxi(); mode = 'free'; field.hide(); hideMenu(); beginFree(); }
       closePassport(); closeMap(); setNav(l.x, l.z, l.nm);
     });
@@ -1260,7 +1279,7 @@ function renderPassport() {
 async function openPassport() {
   input.release();
   if (CIRCUIT) { location.search = '?passport=1'; return; }
-  await cityLoad;
+  if(!await dawnCityScene.request())return;
   passportWasMap = mapOpen; if (state === 'free') mapOpen = true;
   renderPassport(); $('passport-page').classList.remove('hidden');
 }
@@ -1415,10 +1434,13 @@ function updateVisuals(dt: number, visualDt: number | null = dt) {
     field.render(dt);
     for (const p of field.pitlane?.sounds ?? []) sound.pitSound(p.kind, p.x, p.z, car.x, car.z);
   }
-  trains?.update(dt);
-  if (peds) { peds.raining = weather.raining; peds.rain01 = weather.rain01; }
-  if (rainfx) { rainfx.update(dt, mode === 'free' ? weather.rain01 : 0, fcar); if (rainfx.splash) sound.splash(rainfx.splash); }
-  breakables?.update(dt, vc.x, vc.z);
+  const cityVisible = !dawnIsolation.active;
+  if (cityVisible) {
+    trains?.update(dt);
+    if (peds) { peds.raining = weather.raining; peds.rain01 = weather.rain01; }
+    if (rainfx) { rainfx.update(dt, mode === 'free' ? weather.rain01 : 0, fcar); if (rainfx.splash) sound.splash(rainfx.splash); }
+    breakables?.update(dt, vc.x, vc.z);
+  }
   if (state === 'race' && raceKind === 'tt' && !practiceRun?.active && !horizonSession) ghostShareUi?.update(car.pos.s, car.v, lapTime);
   if (state === 'free') updateFreeHud(dt);
   if (visualDt === null) return;
@@ -1431,7 +1453,7 @@ function updateVisuals(dt: number, visualDt: number | null = dt) {
   world.race.visible = mode === 'race' || !!CIRCUIT; // 各國賽道：選單時也看得到賽道
   if (traffic) {
     traffic.visible = mode === 'free' && !expeditionOwned() && !nexusWorkshop?.ownsDriving && !nexusCoop?.active && !nexusCoop?.busy && !summitCityRace?.active && !summitCityRace?.busy && !(typeof summitDuty !== 'undefined' && (summitDuty?.active || summitDuty?.busy));
-    if (mode === 'free') traffic.render(dt);
+    if (mode === 'free' && cityVisible) traffic.render(dt);
   }
   // 安全車：在領先者前面 35 m 帶隊，車頂黃燈閃
   const scOn = mode === 'race' && raceKind === 'gp' && field.sc.phase !== 'off' && (state === 'race' || state === 'paused');
@@ -1444,16 +1466,16 @@ function updateVisuals(dt: number, visualDt: number | null = dt) {
     scLights[0].color.set(on ? '#ffb000' : '#3a2600');
     scLights[1].color.set(on ? '#3a2600' : '#ffb000');
   }
-  if (sr && mode === 'free') sr.render(dt);
-  if (police) { if (mode === 'free') police.render(dt, performance.now() / 1000); else police.hide(); }
+  if (sr && mode === 'free' && cityVisible) sr.render(dt);
+  if (police && cityVisible) { if (mode === 'free') police.render(dt, performance.now() / 1000); else police.hide(); }
   // 街道賽封路：挑戰光柱、紅綠燈、賽道旁的路名牌都不出現（會擋視線）
   sr?.showMarkers(mode === 'free' && !taxiOn() && !nexusWorkshop?.ownsDriving && !nexusCoop?.active && !nexusCoop?.busy && !summitCityRace?.active && !summitCityRace?.busy && !(typeof summitDuty !== 'undefined' && (summitDuty?.active || summitDuty?.busy)));
-  taxi?.render(performance.now() / 1000);
+  if (cityVisible) taxi?.render(performance.now() / 1000);
   if (traffic) traffic.signalsVisible = mode === 'free' && !summitDuty?.roadActive;
-  for (const o of raceHide) { o.userData.off = mode !== 'free'; o.visible = !o.userData.off && o.userData.inRange !== false; }
+  if (cityVisible) for (const o of raceHide) { o.userData.off = mode !== 'free'; o.visible = !o.userData.off && o.userData.inRange !== false; }
   if (peds) {
     peds.visible = mode === 'free' && !expeditionOwned() && !nexusWorkshop?.ownsDriving && !nexusCoop?.active && !nexusCoop?.busy && !summitCityRace?.active && !summitCityRace?.busy && !(typeof summitDuty !== 'undefined' && (summitDuty?.active || summitDuty?.busy));
-    if (mode === 'free') peds.render();
+    if (mode === 'free' && cityVisible) peds.render();
   }
   // 高度：比賽照賽道（各國賽道的高低起伏、傾斜彎）；自由駕駛照立體路面（高架、坡道；城市路面比賽道低 0.25 m）
   const ry = mode === 'race' ? surfaceY(track, car.pos.i, car.pos.lat) + (raceKind === 'gp' ? field.me.lift : 0) : fcar.y + 0.25; // 換胎時千斤頂抬車
@@ -1666,7 +1688,7 @@ function beginCountdown(quali = false) {
   lightsOutAt = 5.4 + Math.random() * 1.2; // 五燈全亮後隨機停一下才熄，跟真的一樣
   state = 'countdown';
   updateBrakingAssist(true);
-  if (raceKind === 'gp') { racingTools?.resetRace(); racingTools?.observeRace(field); }
+  if (raceKind === 'gp') { dawnGpInitial=dawnGpContext();dawnGpChanged=false;dawnGpId=dawnNewGpId();racingTools?.resetRace(); racingTools?.observeRace(field); }
   else if (!quali) racingTools?.startTtSession(save.best);
   if (raceKind === 'gp') saveSeasonCheckpoint();
   if(!BOT&&raceKind==='tt'&&!quali){cedarTtConditions.begin(cedarTrainingContext());const context=meridianTelemetryContext();if(context)meridianTelemetry.begin(context);}
@@ -1708,7 +1730,7 @@ async function startGpChallenge(def: GpChallenge) {
   expeditionSocial?.stop();expeditionDuty?.stop();frontierRally?.leave();frontierTandemPractice?.stop();
   const intent = ++gpChallengeIntent;
   if (!cityReady || !(def.id.startsWith('daily-')?expeditionDaily.panel:gpChallengeUi?.panel)?.getClientRects().length) return;
-  await userStart();
+  if(!await userStart())return false;
   if (intent !== gpChallengeIntent || !(def.id.startsWith('daily-')?expeditionDaily.panel:gpChallengeUi?.panel)?.getClientRects().length || menu.classList.contains('hidden')) return;
   saveSeasonCheckpoint(); finishDrift('bank'); abandonTaxi(); sr?.cancel(); stopPolice();
   gpSettlementJob?.abort(); practiceRun?.stop(); if (practiceUi) practiceUi.hud.hidden = true;
@@ -1739,7 +1761,7 @@ addEventListener('pagehide',()=>{cedarTraining?.cancel();cedarTraining?.cancelVe
 async function startPractice(config: PracticeConfig) {
   const intent = ++practiceIntent;
   if (!cityReady || !practiceUi?.panel.getClientRects().length) return;
-  await userStart();
+  if(!await userStart())return false;
   if (intent !== practiceIntent || !practiceUi?.panel.getClientRects().length || menu.classList.contains('hidden')) return;
   saveSeasonCheckpoint(); if(taxiOn()||taxiCheckpointPending||save.taxiJob)abandonTaxi(); sr?.cancel(); stopPolice();
   mode = 'race'; raceKind = 'tt'; hideMenu(); beginCountdown(); launchPractice(config);
@@ -1818,7 +1840,7 @@ async function launchHorizonWeekend() {
   if (w.config.trackV !== trackStamp(track)) { horizonUi?.message('此週末的賽道版本不同；請明確放棄後建立新週末。'); return; }
   if (w.names.length !== field.racers.length || w.names.some(name => !field.racers.some(racer => racer.name === name))) { horizonUi?.message('此週末車手名單不同；資料已保留，請明確放棄後重建。'); return; }
   stopHorizonSession(); const intent = ++horizonIntent;
-  await userStart(); if (intent !== horizonIntent || !horizonUi?.visible || getSaveWriterState().phase !== 'ready' || save.horizonRacing?.weekend !== w) return;
+  if(!await userStart())return false; if (intent !== horizonIntent || !horizonUi?.visible || getSaveWriterState().phase !== 'ready' || save.horizonRacing?.weekend !== w) return;
   saveSeasonCheckpoint(); stopGpChallenge(); practiceRun?.stop(); practiceRewind.clear(); practiceUi!.hud.hidden = true;
   finishDrift('cancel'); abandonTaxi(); sr?.cancel(); stopPolice(); gpSettlementJob?.abort(); qualiJob?.abort();
   const cfg = w.config, stage = w.stage;
@@ -1903,7 +1925,7 @@ cityJobsUi = mountCityJobsUi({
   acceptTour: async (id, isCurrent) => {
     const canAccept = () => isCurrent() && !$('taxi-order-page').classList.contains('hidden');
     if (!canAccept()) return false;
-    await userStart();
+    if(!await userStart())return false;
     if (!canAccept()) return false;
     if (!taxi || !taxi.acceptTour(id, fcar.x, fcar.z, fcar.y)) return false;
     taxiCheckpointPending = false; finishDrift('bank'); stopPolice(); sr?.cancel(); nav = null;
@@ -1916,7 +1938,7 @@ $('police-duty-panel').hidden = !!CIRCUIT;
 evolutionCity = mountEvolutionCity({
   host: $('evolution-city-page'), hud: $('evolution-city-hud'), calendar: $('street-calendar'), car: fcar, scorer: drift, save,
   getCarId: () => chosen.id, getRoutes: () => sr?.challenges ?? [], getRouter: () => router, getLandmarks: () => landmarks,
-  prepare: async () => { await userStart(); return ensureStreetSystems(); },
+  prepare: async () => { if(!await userStart())return false; return ensureStreetSystems(); },
   canStart: () => !expeditionBusy() && !CIRCUIT && !streetResultOpen() && !summitDuty?.active && !summitDuty?.busy && !summitCityRace?.active && !summitCityRace?.busy, visible: () => mode === 'free' && state === 'free' && !mapOpen,
   enter: () => { finishDrift('cancel'); abandonTaxi(); sr?.cancel(); stopPolice(); nav = null; practiceRun?.stop(); if (practiceUi) practiceUi.hud.hidden = true; qualiRun = false; mode = 'free'; field.hide(); hideMenu(); $('sr-result').classList.add('hidden'); damage.useVehicle(chosen.id); state = 'free'; camSnap = true; clock.getDelta(); },
   pause, persist: writeSave, earn, notify: text => toast(text, ''),
@@ -1925,7 +1947,7 @@ evolutionCity = mountEvolutionCity({
     if (streetSeries.active || !sr || ids.length < 3 || ids.length > 5 || new Set(ids).size !== ids.length || ids.some(id => !sr!.challenges.some(c => c.def.id === id))) return false;
     const origin = state, token = {}, options = currentStreetOptions(); streetSeriesStartToken = token;
     const current = () => isCurrent() && streetSeriesStartToken === token && state === origin && JSON.stringify(currentStreetOptions()) === JSON.stringify(options) && !$('duel-pick').classList.contains('hidden') && $('street-calendar').getClientRects().length > 0;
-    await userStart(); if (!current() || !await ensureStreetSystems() || !current() || !sr) return false;
+    if(!await userStart())return false; if (!current() || !await ensureStreetSystems() || !current() || !sr) return false;
     if (!streetSeries.start(ids, options)) return false;
     save.streetSeries = streetSeries.checkpoint!; writeSave();
     const cp = streetSeries.checkpoint!, c = sr.challenges.find(c => c.def.id === ids[0])!;
@@ -1948,7 +1970,7 @@ async function openCityChallenges(sectionId?: string): Promise<boolean> {
   if (CIRCUIT) return false;
   const token = {}; cityChallengeOpenToken = token;
   const origin = state;
-  await userStart(); if (cityChallengeOpenToken !== token || state !== origin || !await ensureStreetSystems() || cityChallengeOpenToken !== token || state !== origin) return false;
+  if(!await userStart())return false; if (cityChallengeOpenToken !== token || state !== origin || !await ensureStreetSystems() || cityChallengeOpenToken !== token || state !== origin) return false;
   if (state === 'free' || state === 'race' || state === 'countdown') pause();
   evolutionCity?.refresh(); horizonCity?.refresh(); menu.classList.add('hidden'); $('evolution-city-overlay').classList.remove('hidden');
   if (sectionId) await new Promise<void>(resolve => requestAnimationFrame(() => {
@@ -2123,7 +2145,7 @@ horizonCity = mountHorizonCity({
   schoolClose: () => { input.release(); $('evolution-city-overlay').classList.remove('hidden'); },
   navigate: async (l, isCurrent) => {
     if (!isCurrent() || taxiOn() || streetRacing() || police?.active || evolutionCity?.active) return false;
-    const origin = state; await userStart(); if (!isCurrent() || state !== origin) return false;
+    const origin = state; if(!await userStart())return false; if (!isCurrent() || state !== origin) return false;
     if (!await ensureStreetSystems() || !isCurrent() || state !== origin) return false;
     if (state !== 'free') { saveSeasonCheckpoint(); mode = 'free'; field.hide(); hideMenu(); beginFree(); }
     closePassport(); closeMap(); setNav(l.x, l.z, l.nm); return true;
@@ -2134,7 +2156,7 @@ horizonCity = mountHorizonCity({
 });
 for (const [id, pv] of playerCars) applyAppearance(pv.model, id, save.horizonCity?.appearance[id]);
 nexusWorkshop = mountNexusWorkshop({
-  isCity: !CIRCUIT, scene, car: fcar, collider:()=>collider, input:()=>input.read(), capture:()=>{renderer.render(scene,camera);return renderer.domElement;}, prepare: async () => { await userStart(); return ensureStreetSystems(); },
+  isCity: !CIRCUIT, scene, car: fcar, collider:()=>collider, input:()=>input.read(), capture:()=>{renderer.render(scene,camera);return renderer.domElement;}, prepare: async () => { if(!await userStart())return false; return ensureStreetSystems(); },
   city: () => cityDataRef, roads: () => roadNet, landmarks: () => landmarks,
   canEnter: () => !expeditionBusy() && !CIRCUIT && !nexusCoop?.active && !nexusCoop?.busy && !summitCityRace?.active && !summitCityRace?.busy && !summitCityRace?.opened && !(typeof summitDuty !== 'undefined' && (summitDuty?.active || summitDuty?.busy || summitDuty?.opened)) && !nexusCoop?.opened && !horizonCity?.opened && !driftChallenge.active && !streetResultOpen() && !taxiOn() && !streetRacing() && !police?.active && !evolutionCity?.active && !horizonSession && state !== 'race' && state !== 'countdown' && state !== 'settling',
   pause, release: () => input.release(), notify: text => toast(text, ''),
@@ -2168,7 +2190,7 @@ nexusCoop = mountNexusCoop({
   open: () => { input.release(); if (state === 'free' || state === 'race' || state === 'countdown') pause(); menu.classList.add('hidden'); },
   close: () => { input.release(); if (nexusCoop?.active) { mode = 'free'; state = 'free'; hideMenu(); clock.getDelta(); } else showMenu(state === 'paused'); },
   enter: async (depot, isCurrent) => {
-    const origin = state; await userStart(); if (!isCurrent() || state !== origin) return false;
+    const origin = state; if(!await userStart())return false; if (!isCurrent() || state !== origin) return false;
     const ready = await ensureStreetSystems(); if (!isCurrent() || !ready || state !== origin) return false;
     if (summitCityRace?.active || summitCityRace?.busy || summitDuty?.active || summitDuty?.busy || taxiOn() || streetRacing() || police?.active || evolutionCity?.active || driftChallenge.active) return false;
     if (!isCurrent()) return false;
@@ -2200,7 +2222,7 @@ for (const id of ['btn-repair', 'btn-passport', 'map-passport']) $(id).addEventL
 }, { capture: true });
 summitCityRace = mountSummitCityRace({
   scene, host: $('btn-city-challenges').parentElement!, isCity: !CIRCUIT, car: fcar, city: () => cityDataRef, collider: () => collider,
-  prepare: async () => { await userStart(); return ensureStreetSystems(); },
+  prepare: async () => { if(!await userStart())return false; return ensureStreetSystems(); },
   canEnter: () => !expeditionBusy() && !CIRCUIT && !summitDuty?.active && !summitDuty?.busy && !summitDuty?.opened && !nexusWorkshop?.busy && !nexusCoop?.active && !nexusCoop?.busy && !nexusCoop?.opened && !horizonCity?.opened && !streetResultOpen() && !taxiOn() && !streetRacing() && !police?.active && !evolutionCity?.active && !driftChallenge.active && !horizonSession && state !== 'race' && state !== 'countdown' && state !== 'settling',
   open: () => { input.release(); if (state === 'free' || state === 'race' || state === 'countdown') pause(); menu.classList.add('hidden'); },
   close: () => { input.release(); if (summitCityRace?.active) { mode = 'free'; state = 'free'; hideMenu(); clock.getDelta(); } else showMenu(state === 'paused'); },
@@ -2220,7 +2242,7 @@ summitDuty = mountSummitDuty({
   focusDriving: () => { renderer.domElement.tabIndex = 0; renderer.domElement.setAttribute('aria-label', '城市勤務駕駛畫面'); renderer.domElement.focus({ preventScroll: true }); },
   host: $('btn-city-challenges').parentElement!, scene, car: fcar, isCity: !CIRCUIT, router: () => router,
   canEnter: () => !expeditionBusy() && !CIRCUIT && !summitCityRace?.active && !summitCityRace?.busy && !summitCityRace?.opened && !nexusCoop?.opened && !streetResultOpen() && !taxiOn() && !streetRacing() && !police?.active && !evolutionCity?.active && !horizonCity?.opened && !driftChallenge.active && !horizonSession && !nexusWorkshop?.busy && !nexusWorkshop?.ownsDriving && !nexusCoop?.active && !nexusCoop?.busy && state !== 'race' && state !== 'countdown' && state !== 'settling',
-  prepare: async () => { await userStart(); return ensureStreetSystems(); },
+  prepare: async () => { if(!await userStart())return false; return ensureStreetSystems(); },
   enter: () => { saveSeasonCheckpoint(); stopHorizonSession(); practiceRun?.stop(); practiceRewind.clear(); cancelPendingStreetSeriesStart(); finishDrift('cancel'); stopPolice(); sr?.cancel(); nav = null; qualiRun = false; mode = 'free'; field.hide(); hideMenu(); closeMap(); state = 'free'; camView = 'chase'; camSnap = true; for (const id of ['dmg','btn-repair','btn-pursuit','drift-hud','drift-coach']) $(id).style.display = 'none'; $('wanted').className = ''; clock.getDelta(); },
   leave: () => { nav = null; navArrows.update(null, 0, 0, 0); camSnap = true; sound.engine(0, 0, false); clock.getDelta(); },
   panel: open => { if (open) { if (state === 'free') pause(); menu.classList.add('hidden'); } else if (summitDuty?.active) { state = 'free'; mode = 'free'; hideMenu(); clock.getDelta(); } else showMenu(state === 'paused'); },
@@ -2246,7 +2268,7 @@ function restoreExpedition(){
 }
 const canEnterExpedition=(owner?:'rally'|'practice'|'aster'|CedarOwner|'city-replay'|'aster-replay')=>!CIRCUIT&&!cedarOtherBusy(owner)&&(owner==='aster'||!(asterGames?.active||asterGames?.busy||asterGames?.opened))&&(owner==='rally'||!(frontierRally?.active||frontierRally?.busy||frontierRally?.opened))&&(owner==='practice'||!(frontierTandemPractice?.active||frontierTandemPractice?.busy||frontierTandemPractice?.opened))&&(owner==='city-replay'||!(frontierCityReplay?.active||frontierCityReplay?.busy))&&!nexusCoop?.active&&!nexusCoop?.busy&&!nexusCoop?.opened&&!summitCityRace?.active&&!summitCityRace?.busy&&!summitCityRace?.opened&&!summitDuty?.active&&!summitDuty?.busy&&!summitDuty?.opened&&!nexusWorkshop?.ownsDriving&&!nexusWorkshop?.busy&&!horizonCity?.opened&&!taxiOn()&&!streetRacing()&&!police?.active&&!evolutionCity?.active&&!driftChallenge.active&&!horizonSession&&!streetResultOpen()&&state!=='race'&&state!=='countdown'&&state!=='settling';
 async function enterExpedition(p:ExpeditionPose,current:()=>boolean,owner?:'rally'|'practice'|'aster'|CedarOwner|'city-replay'|'aster-replay'){
- const origin=state;await userStart();if(!current()||state!==origin)return false;
+ const origin=state;if(!await userStart())return false;if(!current()||state!==origin)return false;
  if(!await ensureStreetSystems()||!current()||state!==origin||!canEnterExpedition(owner))return false;
  saveSeasonCheckpoint();expeditionReturn={pose:{x:fcar.x,z:fcar.z,y:fcar.y,h:fcar.h},spec:fcar.spec,geometry:fcar.geometry,weather:timeKind,camera:camView,navigation:nav?structuredClone(nav):null};
  stopHorizonSession();practiceRun?.stop();practiceRewind.clear();if(practiceUi)practiceUi.hud.hidden=true;cancelPendingStreetSeriesStart();finishDrift('cancel');stopPolice();sr?.cancel();updateOffer(null);nav=null;qualiRun=false;mode='free';field.hide();hideMenu();closeMap();beginFree();
@@ -2260,7 +2282,7 @@ const expeditionClose=()=>{input.release();if(expeditionOwned()){mode='free';sta
 const expeditionDriving=()=>state==='free'&&mode==='free'&&!mapOpen&&!document.hidden&&expeditionHud.editor.hidden&&menu.classList.contains('hidden')&&!document.querySelector('.overlay:not(.hidden)');
 expeditionSocial=mountExpeditionSocial({scene,camera:()=>camera,host:$('btn-city-challenges').parentElement!,isCity:!CIRCUIT,car:fcar,collider:()=>collider,input:expeditionInput,
  roads:()=>orbitLocalRoads,
- prepare:async()=>{await userStart();if(!await ensureStreetSystems())return false;const data=cityDataRef;if(!data)return false;const {WorkshopRoads}=await import('./nexus-workshop');orbitLocalRoads??=new WorkshopRoads(data);return true;},
+ prepare:async()=>{if(!await userStart())return false;if(!await ensureStreetSystems())return false;const data=cityDataRef;if(!data)return false;const {WorkshopRoads}=await import('./nexus-workshop');orbitLocalRoads??=new WorkshopRoads(data);return true;},
  canEnter:()=>canEnterExpedition()&&!expeditionDuty?.active&&!expeditionDuty?.busy&&!expeditionDuty?.opened,
  enter:enterExpedition,open:expeditionOpen,close:expeditionClose,left:restoreExpedition,isDriving:expeditionDriving,notify:text=>toast(text,''),vehicle:()=>chosen.id,
  configure:(id,w)=>{expeditionVehicleId=id;timeKind=w==='dry'?'day':w;weather.pick(timeKind,true);applyWeather();},
@@ -2275,7 +2297,7 @@ expeditionDuty=mountExpeditionDuty({scene,host:$('btn-city-challenges').parentEl
 });
 const noOtherCityRoom=()=>!(expeditionSocial?.active||expeditionSocial?.busy||expeditionSocial?.opened||expeditionDuty?.active||expeditionDuty?.busy||expeditionDuty?.opened);
 frontierRally=mountFrontierRally({scene,host:$('btn-city-challenges').parentElement!,isCity:!CIRCUIT,car:fcar,city:()=>cityDataRef,collider:()=>collider,input:expeditionInput,
- prepare:async()=>{await userStart();return !!await ensureStreetSystems();},canEnter:()=>canEnterExpedition('rally')&&noOtherCityRoom(),
+ prepare:async()=>{if(!await userStart())return false;return !!await ensureStreetSystems();},canEnter:()=>canEnterExpedition('rally')&&noOtherCityRoom(),
  enter:(_definition,route,current)=>enterExpedition({...route.start,y:route.start.y+ROAD_Y},current,'rally'),leave:restoreExpedition,
  open:expeditionOpen,close:expeditionClose,visible:expeditionDriving,release:()=>input.release(),
  focusDriving:()=>{if(expeditionDriving()){renderer.domElement.tabIndex=0;renderer.domElement.focus({preventScroll:true});}},notify:text=>toast(text,''),weather:()=>timeKind,
@@ -2288,11 +2310,11 @@ frontierTandemPractice=mountFrontierTandemPractice({scene,host:$('btn-city-chall
  drive:dt=>{const c=input.read();fcar.drift=!!c.handbrake&&Math.abs(fcar.v)>8;const hit=fcar.update(dt,c.steer,c.throttle,c.brake,collider);sound.setEngine('muscle');sound.engine(.15+Math.min(.6,Math.abs(fcar.v)/35),c.throttle?1:.2,true);return hit;},
 });
 asterGames=mountAsterGames({scene,camera:()=>camera,host:$('btn-city-challenges').parentElement!,isCity:!CIRCUIT,car:fcar,collider:()=>collider,input:expeditionInput,
- roads:()=>orbitLocalRoads,prepare:async()=>{await userStart();return !!await ensureStreetSystems();},
+ roads:()=>orbitLocalRoads,prepare:async()=>{if(!await userStart())return false;return !!await ensureStreetSystems();},
  canEnter:()=>canEnterExpedition('aster')&&noOtherCityRoom(),enter:(pose,current)=>enterExpedition(pose,current,'aster'),
  open:expeditionOpen,close:expeditionClose,left:restoreExpedition,isDriving:expeditionDriving,notify:text=>toast(text,''),vehicle:()=>chosen.id,
  controlsReleased:()=>!input.tilt||input.getTiltState().status!=='ready'||Math.abs(input.tiltRaw-input.tiltZero)<=input.tiltDead,
- registerHud:element=>expeditionHud.register({id:'mission',label:'合作角色／任務',element}),
+ registerHud:element=>expeditionHud.register({id:'mission',label:'合作角色／任務',element,group:'mission',active:()=>!!asterGames?.active}),
  openReplay:value=>cedarAsterReplay?.open(value)??Promise.resolve(false),
  openRolePractice:async lesson=>{
   const available=()=>!document.hidden&&!asterGames?.active&&!asterGames?.busy&&!asterGames?.opened&&canEnterExpedition('aster')&&noOtherCityRoom();
@@ -2304,36 +2326,80 @@ asterGames=mountAsterGames({scene,camera:()=>camera,host:$('btn-city-challenges'
  configure:id=>{expeditionVehicleId=id;timeKind='day';weather.pick(timeKind,true);applyWeather();},
 });
 function cedarCityHooks(owner:CedarOwner):import('./cedar-city-ui').CedarCityUiOptions{return {scene,camera:()=>camera,host:$('btn-city-challenges').parentElement!,isCity:!CIRCUIT,car:fcar,city:()=>cityDataRef,collider:()=>collider,input:expeditionInput,
- roads:()=>orbitLocalRoads,prepare:async()=>{await userStart();if(!await ensureStreetSystems()||!cityDataRef)return false;const {WorkshopRoads}=await import('./nexus-workshop');orbitLocalRoads??=new WorkshopRoads(cityDataRef);return true;},
+ roads:()=>orbitLocalRoads,prepare:async()=>{if(!await userStart())return false;if(!await ensureStreetSystems()||!cityDataRef)return false;const {WorkshopRoads}=await import('./nexus-workshop');orbitLocalRoads??=new WorkshopRoads(cityDataRef);return true;},
  canEnter:()=>canEnterExpedition(owner)&&noOtherCityRoom(),enter:(pose,current)=>enterExpedition(pose,current,owner),open:expeditionOpen,close:expeditionClose,left:restoreExpedition,isDriving:expeditionDriving,notify:text=>toast(text,''),vehicle:()=>chosen.id,
  controlsReleased:()=>!input.tilt||input.getTiltState().status!=='ready'||Math.abs(input.tiltRaw-input.tiltZero)<=input.tiltDead,
- registerHud:(element,id,label)=>expeditionHud.register({element,id,label}),
+ registerHud:(element,id,label)=>expeditionHud.register({element,id,label,group:id,active:()=>id==='practice'?!!cedarDual?.active:id==='battle'?!!cedarEscort?.active:id==='rides'?!!cedarRides?.active:id==='team-orienteer'?!!cedarOrienteer?.active:id==='dawn-hide'?!!dawnHide?.active:id==='dawn-puzzle'?!!dawnPuzzle?.active:id==='dawn-ball'?!!dawnBall?.active:false}),
  configure:id=>{expeditionVehicleId=id;timeKind='day';weather.pick(timeKind,true);applyWeather();},
 };}
 cedarDual=mountCedarDualPractice(cedarCityHooks('cedar-dual'));
 cedarEscort=mountCedarEscortBattle(cedarCityHooks('cedar-escort'));
 cedarOrienteer=mountCedarTeamOrienteer(cedarCityHooks('cedar-orienteer'));
 cedarRides=mountCedarRides(cedarCityHooks('cedar-rides'));
+const dawnIsolation=new DawnSceneIsolation(scene,new Set([world.sun,world.hemi,world.sky,camera]));
+let dawnArenaReturn: { surface: typeof FreeCar.surface; mapDisplay: string; cameraPosition: THREE.Vector3; viewDist: number } | null = null;
+function isolateDawnArena(active: boolean, arena?: import('../shared/dawn-games').DawnArena) {
+  const map = $('minimap');
+  if (active) {
+    if (!dawnArenaReturn) {
+      dawnArenaReturn = { surface: FreeCar.surface, mapDisplay: map.style.display, cameraPosition: camera.position.clone(), viewDist: Q.viewDist };
+      cityStream?.suspend();
+    }
+    const y = arena?.center.y ?? 0;
+    FreeCar.surface = (_x, _z, _prior, out) => Object.assign(out ?? { y, seg: null }, { y, seg: null });
+    map.style.display = 'none';
+    dawnIsolation.set(true);
+    return;
+  }
+  const original = dawnArenaReturn;
+  if (!original) return;
+  dawnArenaReturn = null;
+  dawnIsolation.set(false);
+  FreeCar.surface = original.surface;
+  map.style.display = original.mapDisplay;
+  camera.position.copy(original.cameraPosition);
+  cullAcc = 0;
+  cityStream?.resume(original.cameraPosition.x, original.cameraPosition.z, original.viewDist);
+}
+dawnHide=mountDawnHide(cedarCityHooks('dawn-hide'));
+dawnPuzzle=mountDawnPuzzle(cedarCityHooks('dawn-puzzle'));
+dawnBall=mountDawnBall({...cedarCityHooks('dawn-ball'),isolate:isolateDawnArena});
+let dawnMasteryStorage:Storage|null=null;try{dawnMasteryStorage=localStorage;}catch{/* Existing storage protection remains authoritative. */}
+const dawnMastery=new DawnMastery({storage:dawnMasteryStorage,canWrite:()=>getSaveWriterState().phase==='ready'});
+const dawnMasteryUi=mountDawnMastery($('practice-host'),dawnMastery,{
+ openDual:(lesson,role)=>{void(async()=>{if(!await cedarDual?.open())return;await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));const lessonSelect=document.getElementById('cedar-dual-lesson') as HTMLSelectElement|null,roleSelect=document.getElementById('cedar-dual-role') as HTMLSelectElement|null;if(lessonSelect&&!lessonSelect.disabled){lessonSelect.value=lesson;lessonSelect.dispatchEvent(new Event('change',{bubbles:true}));}if(roleSelect&&!roleSelect.disabled){roleSelect.value=role;roleSelect.dispatchEvent(new Event('change',{bubbles:true}));}})();},
+ openRides:category=>cedarRides?.open(category==='practice'?'solo':'coop'),
+});
+let dawnMasteryAt=-Infinity,dawnMasteryPhase='';
+function observeDawnMastery(){
+ const practice=cedarDual?.practice,local=cedarRides?.local,client=cedarRides?.client,room=client?.room;
+ const key=[practice?.phase,practice?.role,local?.phase,room?.runId,room?.phase].join(':'),now=performance.now();if(key===dawnMasteryPhase&&now-dawnMasteryAt<250)return;dawnMasteryPhase=key;dawnMasteryAt=now;
+ if(practice)dawnMastery.observeDual(practice.snapshot(),practice);
+ if(local)dawnMastery.observeRides(local.snapshot(),{source:'live-local',category:'practice',sessionKey:local,selfSlot:0});
+ else if(room&&client?.self)dawnMastery.observeRides(room,{source:'live-server',category:'human',sessionKey:room.runId,selfSlot:client.self.slot});
+ dawnMasteryUi.refresh();
+}
+
 let frontierReplayReturn:{weather:TimeKind;camera:typeof camView;mode:Mode}|null=null;
 frontierCityReplay=mountFrontierCityReplay({scene,canvas:renderer.domElement,capture:()=>{if(frontierCityReplay?.active)camera.copy(frontierCityReplay.camera);if(composer)composer.render();else renderer.render(scene,camera);return renderer.domElement;},host:$('btn-city-challenges').parentElement!,
  canOpen:()=>canEnterExpedition('city-replay')&&noOtherCityRoom(),
- prepare:async current=>{const origin=state;await userStart();if(!current()||origin!==state)return false;return !!await ensureStreetSystems()&&current()&&origin===state&&!expeditionSocial?.active&&!expeditionDuty?.active;},
+ prepare:async current=>{const origin=state;if(!await userStart())return false;if(!current()||origin!==state)return false;return !!await ensureStreetSystems()&&current()&&origin===state&&!expeditionSocial?.active&&!expeditionDuty?.active;},
  begin:archive=>{frontierReplayReturn={weather:timeKind,camera:camView,mode};input.release();state='paused';mode='free';hideMenu();hud.classList.add('hidden');closeMap();timeKind=archive.weather==='dry'?'day':archive.weather;weather.pick(timeKind,true);applyWeather();sound.engine(0,0,false);clock.getDelta();},
  end:()=>{input.release();const old=frontierReplayReturn;frontierReplayReturn=null;if(old){timeKind=old.weather;camView=old.camera;mode=old.mode;weather.pick(timeKind,true);applyWeather();}state='paused';camSnap=true;showMenu(true);clock.getDelta();},notify:text=>toast(text,''),
 });
 let cedarReplayReturn:{weather:TimeKind;camera:typeof camView;mode:Mode}|null=null;
 cedarAsterReplay=mountCedarAsterReplay({scene,host:$('btn-city-challenges').parentElement!,canOpen:()=>canEnterExpedition('aster-replay')&&noOtherCityRoom(),
- prepare:async current=>{const origin=state;await userStart();return current()&&origin===state&&!!await ensureStreetSystems()&&current()&&origin===state;},
+ prepare:async current=>{const origin=state;if(!await userStart())return false;return current()&&origin===state&&!!await ensureStreetSystems()&&current()&&origin===state;},
  begin:source=>{cedarReplayReturn={weather:timeKind,camera:camView,mode};input.release();state='paused';mode='free';hideMenu();hud.classList.add('hidden');closeMap();if(source.canUseCity){timeKind='day';weather.pick(timeKind,true);applyWeather();}sound.engine(0,0,false);clock.getDelta();},
  end:()=>{input.release();const old=cedarReplayReturn;cedarReplayReturn=null;if(old){timeKind=old.weather;camView=old.camera;mode=old.mode;weather.pick(timeKind,true);applyWeather();}state='paused';camSnap=true;showMenu(true);clock.getDelta();},notify:text=>toast(text,''),
 });
 // Capture catches lazy buttons created later as well as the original menu entries.
 const expeditionTransitions=new Set(['btn-free','btn-taxi','taxi-resume-continue','practice-start','season-continue','btn-duel','btn-drift-practice','btn-city-challenges','btn-gp','btn-start','btn-season','btn-horizon-weekend','btn-drift-challenge','btn-passport','btn-nexus-workshop','btn-nexus-coop','btn-summit-city-race','btn-summit-duty','btn-multiplayer','btn-splitscreen','btn-expedition-daily']);
 document.addEventListener('click',event=>{const id=(event.target as Element)?.closest('button,a')?.id;if(!id)return;
- if(id==='btn-cedar-dual'||id==='btn-cedar-escort'||id==='btn-cedar-orienteer'||id==='btn-cedar-rides'||id==='btn-aster-games'||expeditionTransitions.has(id)||id==='btn-frontier-rally'||id==='btn-frontier-tandem-practice'){if(id!=='btn-cedar-orienteer'){cedarOrienteer?.stop();if(cedarOrienteer?.opened)cedarOrienteer.close();}if(id!=='btn-cedar-rides'){cedarRides?.stop();if(cedarRides?.opened)cedarRides.close();}if(id!=='btn-cedar-dual'){cedarDual?.stop();if(cedarDual?.opened)cedarDual.close();}if(id!=='btn-cedar-escort'){cedarEscort?.stop();if(cedarEscort?.opened)cedarEscort.close();}cedarAsterReplay?.stop();if(id!=='btn-aster-games')asterGames?.stop();frontierCityReplay?.stop();expeditionSocial?.stop();expeditionSocial?.close();expeditionDuty?.stop();if(expeditionDuty?.opened)expeditionDuty.close();if(id!=='btn-frontier-rally'){frontierRally?.leave();if(frontierRally?.opened)frontierRally.close();}if(id!=='btn-frontier-tandem-practice'){frontierTandemPractice?.stop();if(frontierTandemPractice?.opened)frontierTandemPractice.close();}}
+ if(id==='btn-dawn-hide'||id==='btn-dawn-puzzle'||id==='btn-dawn-ball'||id==='btn-cedar-dual'||id==='btn-cedar-escort'||id==='btn-cedar-orienteer'||id==='btn-cedar-rides'||id==='btn-aster-games'||expeditionTransitions.has(id)||id==='btn-frontier-rally'||id==='btn-frontier-tandem-practice'){if(id!=='btn-dawn-hide')dawnHide?.stop();if(id!=='btn-dawn-puzzle')dawnPuzzle?.stop();if(id!=='btn-dawn-ball')dawnBall?.stop();if(id!=='btn-cedar-orienteer'){cedarOrienteer?.stop();if(cedarOrienteer?.opened)cedarOrienteer.close();}if(id!=='btn-cedar-rides'){cedarRides?.stop();if(cedarRides?.opened)cedarRides.close();}if(id!=='btn-cedar-dual'){cedarDual?.stop();if(cedarDual?.opened)cedarDual.close();}if(id!=='btn-cedar-escort'){cedarEscort?.stop();if(cedarEscort?.opened)cedarEscort.close();}cedarAsterReplay?.stop();if(id!=='btn-aster-games')asterGames?.stop();frontierCityReplay?.stop();expeditionSocial?.stop();expeditionSocial?.close();expeditionDuty?.stop();if(expeditionDuty?.opened)expeditionDuty.close();if(id!=='btn-frontier-rally'){frontierRally?.leave();if(frontierRally?.opened)frontierRally.close();}if(id!=='btn-frontier-tandem-practice'){frontierTandemPractice?.stop();if(frontierTandemPractice?.opened)frontierTandemPractice.close();}}
  if(['car-use','car-buy','btn-reset','btn-repair','btn-passport','map-passport'].includes(id)&&expeditionOwned()){event.preventDefault();event.stopImmediatePropagation();if(id==='btn-reset'&&expeditionDuty?.active)expeditionDuty.invalidate();else if(id==='btn-reset'&&frontierTandemPractice?.active)frontierTandemPractice.invalidate();else toast('請先離開目前的城市任務並還車。','');}
 },{capture:true});
-addEventListener('pagehide',()=>{if(ctxLostNow)return;cedarOrienteer?.stop();cedarRides?.stop();cedarDual?.stop();cedarEscort?.stop();cedarAsterReplay?.stop();asterGames?.stop();frontierCityReplay?.stop();expeditionSocial?.stop();expeditionDuty?.stop();frontierRally?.leave();frontierTandemPractice?.stop();});
+addEventListener('pagehide',()=>{if(ctxLostNow)return;dawnHide?.stop();dawnPuzzle?.stop();dawnBall?.stop();cedarOrienteer?.stop();cedarRides?.stop();cedarDual?.stop();cedarEscort?.stop();cedarAsterReplay?.stop();asterGames?.stop();frontierCityReplay?.stop();expeditionSocial?.stop();expeditionDuty?.stop();frontierRally?.leave();frontierTandemPractice?.stop();});
 const expeditionQuery=new URLSearchParams(location.search);
 if(expeditionQuery.has('cedarOrienteer'))setTimeout(()=>cedarOrienteer?.open(),0);
 if(expeditionQuery.has('cedarRides'))setTimeout(()=>cedarRides?.open(),0);
@@ -2536,6 +2602,9 @@ async function userStart() {
       await (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> }).lock?.('landscape');
     }
   } catch { /* iPhone 沒有全螢幕 API，略過 */ }
+  const ticket=++dawnEntryTicket,origin=state;
+  const ready=await dawnCityScene.request(()=>ticket===dawnEntryTicket&&state===origin&&!document.hidden&&!ctxLostNow);
+  return ready;
 }
 const cityEntryIntent = new CityEntryIntent();
 bindCityEntryCancellation(cityEntryIntent, document, window);
@@ -2546,7 +2615,7 @@ function beginCityEntry(button: HTMLButtonElement, page: string, list: HTMLEleme
 }
 async function startTt(current:()=>boolean=()=>true):Promise<boolean> {
   if (typeof stopGpChallenge === 'function') stopGpChallenge();
-  await userStart();
+  if(!await userStart())return false;
   if(!current()||document.hidden||ctxLostNow)return false;
   finishDrift('bank');
   saveSeasonCheckpoint();
@@ -2561,7 +2630,7 @@ async function startTt(current:()=>boolean=()=>true):Promise<boolean> {
 $('btn-start').addEventListener('click', () => openPicker('tt'));
 async function startGp() {
   if (typeof stopGpChallenge === 'function') stopGpChallenge();
-  await userStart();
+  if(!await userStart())return false;
   if (resumeSeasonRound()) return;
   finishDrift('bank');
   abandonTaxi();
@@ -2688,7 +2757,7 @@ async function restoreSeasonCheckpoint() {
   if (!cp || !inSeasonRound()) return;
   restoringSeason = true;
   try {
-    await userStart();
+    if(!await userStart())return false;
     if (cp.trackV !== trackStamp(track) || !field.restore(cp.race)) {
       toast('續賽資料與目前賽道不符；可在賽季頁明確選擇放棄本站。', 'bad'); return;
     }
@@ -2701,7 +2770,7 @@ async function restoreSeasonCheckpoint() {
     // 舊檢查點沒有分段，保留未知值；不可沿用進入續賽前的場次或捏造分段。
     lapSectors = cp.player.lapSectors ? [...cp.player.lapSectors] : [null, null, null];
     sessionLaps.clear(); renderSessionLaps();
-    racingTools?.resetRace({ resumed: true }); racingTools?.observeRace(field, lapValid);
+    dawnGpInitial=null;dawnGpChanged=false;dawnGpId=dawnNewGpId();racingTools?.resetRace({ resumed: true }); racingTools?.observeRace(field, lapValid);
     deltaAcc = deltaHoldUntil = clearSectorsAt = 0;
     $('delta').textContent = '';
     for (let s = 0; s < 3; s++) $('s' + s).className = '';
@@ -2902,7 +2971,7 @@ function recordSeason(st: Racer[]) {
   next.textContent = seasonDone() ? '看完整積分榜 ›' : `下一站：${roundName(ss.round, ss)} ›`;
 }
 $('btn-again').addEventListener('click', async () => {
-  await userStart();
+  if(!await userStart())return false;
   $('results').classList.add('hidden');
   hideMenu();
   beginCountdown();
@@ -3051,8 +3120,8 @@ function startGpAfterQuali() {
   hideMenu();
   beginCountdown();
 }
-$('quali-go').addEventListener('click', async () => { await userStart(); startGpAfterQuali(); });
-$('quali-again').addEventListener('click', async () => { await userStart(); $('quali-res').classList.add('hidden'); startQuali(); });
+$('quali-go').addEventListener('click', async () => { if(!await userStart())return false; startGpAfterQuali(); });
+$('quali-again').addEventListener('click', async () => { if(!await userStart())return false; $('quali-res').classList.add('hidden'); startQuali(); });
 function leaveQuali() {
   qualiJob?.abort();
   qualiJob = null;
@@ -3230,6 +3299,20 @@ function auroraStrategyContext():AuroraStrategyContext|null {
 }
 const auroraStrategyHost=document.createElement('div');auroraStrategyHost.className='racing-tools';const auroraStrategyReference=document.createElement('p');auroraStrategyReference.id='aurora-strategy-reference';auroraStrategyHost.append(auroraStrategyReference);$('opt-laps').closest('fieldset')!.append(auroraStrategyHost);
 const auroraStrategy=mountAuroraStrategy(auroraStrategyHost,{context:auroraStrategyContext,notify:text=>toast(text,'')});
+async function dawnPlayFromReport(open:()=>Promise<boolean>){
+ const result=$('results'),wasVisible=!result.classList.contains('hidden');let opened=false;
+ result.classList.add('hidden');
+ try{opened=await open();return opened;}
+ finally{if(!opened&&wasVisible&&state==='results')result.classList.remove('hidden');}
+}
+const dawnDebrief=mountDawnDebrief($('race-analysis-host'),{
+ latestGp:()=>dawnLatestGpReport,storage:dawnMasteryStorage,canWrite:()=>getSaveWriterState().phase==='ready',expectedCityStamp:()=>COOP_CITY_STAMP,
+ canOpen:()=>!expeditionBusy()&&!nexusCoop?.active&&!summitCityRace?.active&&['menu','paused','results'].includes(state)&&!ctxLostNow,
+ playCity:value=>dawnPlayFromReport(()=>frontierCityReplay?.open(value)??Promise.resolve(false)),playAster:value=>dawnPlayFromReport(()=>cedarAsterReplay?.open(value)??Promise.resolve(false)),playDawn:(_mode,value)=>dawnPlayFromReport(()=>dawnBall?.openReplay(value)??Promise.resolve(false)),
+ routeToRacingLibrary:value=>{void(async()=>{if(value){const bridge=await import('./dawn-replay-transfer');let storage:Storage|null=null;try{storage=sessionStorage;}catch{}if(!bridge.stageDawnRacingReplay(value,storage)){toast('回放無法暫存轉交；請先下載，於多人頁明確匯入。','bad');return;}}location.href='/multiplayer.html?replay=1';})();},
+});
+const dawnResultButton=document.createElement('button');dawnResultButton.id='dawn-result-report';dawnResultButton.type='button';dawnResultButton.className='ghost-btn';dawnResultButton.textContent='本場報告與跨場比較';dawnResultButton.onclick=()=>{void dawnDebrief.open(dawnLatestGpReport??undefined);};document.querySelector('#results > .card')?.append(dawnResultButton);
+
 function updateStrategy() {
   const wet = field.wet, previousWet = strategyWet, trend = wetTrend(previousWet, wet);
   strategyWet = wet;
@@ -3397,6 +3480,8 @@ function showResults() {
   auroraStrategy.finish();
   racingTools?.observeRace(field, lapValid); racingTools?.renderRace();
   const { st, winner, me } = settleRace();
+  if(raceKind==='gp'){observeDawnGpConditions();dawnLatestGpReport=createDawnGpReport(dawnGpContext(),racingTools?.race.all()??[],auroraStrategy.session.report(),dawnGpId||(dawnGpId=dawnNewGpId()));if(dawnLatestGpReport)dawnLatestGpReport.conditionStatus=dawnGpChanged?'changed':dawnGpInitial?'stable':'unknown';dawnDebrief.refresh();}
+  dawnResultButton.hidden=raceKind!=='gp';
   state = 'results';
   sound.engine(0, 0, false);
   sound.sirenAt(0, 0);
@@ -3734,7 +3819,7 @@ function renderTaxiOrders() {
       const intent = beginCityEntry(b, 'taxi-order-page', list); if (!intent) return;
       b.disabled = true;
       try {
-      await userStart(); if (!intent.current()) return;
+      if(!await userStart())return false; if (!intent.current()) return;
       if (!taxi || !taxi.acceptOrder(order.id, fcar.x, fcar.z, fcar.y, $<HTMLInputElement>('taxi-relaxed').checked)) { toast('訂單已失效，請更新訂單後重選', 'bad'); return; }
       taxiCheckpointPending = false; finishDrift('bank'); stopPolice(); sr?.cancel(); nav = null;
       mode = 'free'; field.hide(); hideMenu(); $('taxi-order-page').classList.add('hidden');
@@ -3754,7 +3839,7 @@ $('taxi-relaxed').addEventListener('change', renderTaxiOrders);
 $('taxi-order-back').addEventListener('click', () => { cityEntryIntent.invalidate(); $('taxi-order-page').classList.add('hidden'); showMenu(state === 'paused'); });
 $('taxi-resume-abandon').addEventListener('click', () => { abandonTaxi(); toast('已放棄未完成訂單，沒有收入或罰款', ''); });
 $('taxi-resume-continue').addEventListener('click', async () => {
-  await userStart(); if (!await ensureStreetSystems() || !taxi || !save.taxiJob) return;
+  if(!await userStart())return false; if (!await ensureStreetSystems() || !taxi || !save.taxiJob) return;
   const cp = save.taxiJob;
   finishDrift('cancel'); sr?.cancel(); stopPolice(); nav = null;
   fcar.place(cp.position.x, cp.position.z, cp.position.h ?? 0, cp.position.y);
@@ -3782,7 +3867,7 @@ function updateEconomyUi() {
   }
 }
 $('btn-taxi').addEventListener('click', async () => {
-  await userStart();
+  if(!await userStart())return false;
   if (!await ensureStreetSystems()) return;
   if (taxi?.phase === 'ride') { toast('目前有乘客，請先續接或放棄這張訂單', ''); return; }
   if (state === 'free' || state === 'race' || state === 'countdown') pause();
@@ -3798,7 +3883,7 @@ $('free-reset').addEventListener('click', async () => {
   $('btn-free').click();
 });
 $('btn-free').addEventListener('click', async () => {
-  await userStart();
+  if(!await userStart())return false;
   if (!await ensureStreetSystems()) return;
   if (!save.tutDone && !BOT) showTut(0);
   abandonTaxi();
@@ -3810,14 +3895,14 @@ $('btn-free').addEventListener('click', async () => {
   beginFree();
 });
 $('btn-drift-practice').addEventListener('click', async () => {
-  await userStart(); if (!await ensureStreetSystems()) return; abandonTaxi(); sr?.cancel(); stopPolice();
+  if(!await userStart())return false; if (!await ensureStreetSystems()) return; abandonTaxi(); sr?.cancel(); stopPolice();
   $('sr-result').classList.add('hidden'); mode = 'free'; field.hide(); hideMenu(); beginFree(true);
   toast('甩尾練習：依提示達標，放開 2 秒完成入帳', '');
 });
 $('btn-resume').addEventListener('click', async () => {
   if (streetResultOpen()) return;
   if (practiceRun?.active && !practiceRun.running && practiceRun.config) { launchPractice(practiceRun.config); return; }
-  await userStart();
+  if(!await userStart())return false;
   if (streetResultOpen()) return;
   hideMenu();
   state = pausedFrom;
@@ -3839,11 +3924,13 @@ $('btn-pause').addEventListener('click', pause);
 // Persist only supported checkpoints. Reload navigation never represents a live-race checkpoint.
 onCtxLost = () => {
   expeditionPerformance.stop();
+  const dawn=[dawnHide,dawnPuzzle,dawnBall].find(game=>game?.active||game?.busy||game?.opened),dawnOnline=!!(dawn?.client?.room&&dawn.client.room.phase!=='finished'&&!dawn.replaying);
+  for(const game of[dawnHide,dawnPuzzle,dawnBall]){if(game?.client?.room&&!game.replaying){game.client.release();game.client.disconnect(false);}else game?.stop();}
   cedarDual?.stop();cedarEscort?.client?.disconnect(false);cedarOrienteer?.client?.disconnect(false);cedarRides?.client?.disconnect(false);cedarRides?.local?.pause();cedarAsterReplay?.stop();voyagerPhoto.close();cedarTraining?.cancel();cedarTraining?.cancelVerification();
   input.release();
-  const social=expeditionSocial?.active||expeditionSocial?.opened,games=asterGames?.active||asterGames?.opened, online=!!(games&&asterGames?.client?.room||social&&expeditionSocial?.client?.room&&!expeditionSocial.client.offline);
-  const target=games?'games':social?'social':expeditionDuty?.active?'duty':frontierRally?.active?'rally':frontierTandemPractice?.active?'practice':nexusCoop?.active?'coop':summitCityRace?.active?'city-race':nexusWorkshop?.ownsDriving?'workshop':horizonSession?'weekend':inSeasonRound()?'season':mode==='free'?(taxiOn()?'taxi':streetRacing()?'street':'free'):'menu';
-  const message=target==='season'||target==='weekend'?'已嘗試保存支援的全場檢查點；請在原模式確認續賽資料。未完成的排位必須重跑。':target==='games'?'雙控／護送本場未跨重載保存；原席期限內可手動續接，必須全員重新確認角色與操控。':target==='social'?'城市本場即時車況不支援跨重載保存；僅保留既有本瀏覽器原席憑證。':target==='free'||target==='taxi'?'已嘗試保存自由位置與可續行程；請在模式面板確認進度。':'已保存的成績與設定保留；這個玩法未完成的本場不支援精確續接，請在模式面板確認狀態。';
+  const social=expeditionSocial?.active||expeditionSocial?.opened,games=asterGames?.active||asterGames?.opened, online=dawnOnline||!!(games&&asterGames?.client?.room||social&&expeditionSocial?.client?.room&&!expeditionSocial.client.offline);
+  const target=dawn?dawn.mode:games?'games':social?'social':expeditionDuty?.active?'duty':frontierRally?.active?'rally':frontierTandemPractice?.active?'practice':nexusCoop?.active?'coop':summitCityRace?.active?'city-race':nexusWorkshop?.ownsDriving?'workshop':horizonSession?'weekend':inSeasonRound()?'season':mode==='free'?(taxiOn()?'taxi':streetRacing()?'street':'free'):'menu';
+  const message=dawn?'本場未保存為跨程序續局；原房仍在且原15秒期限未過時，可從剛才的玩法面板手動續接，仍須全員放開並確認操控。':target==='season'||target==='weekend'?'已嘗試保存支援的全場檢查點；請在原模式確認續賽資料。未完成的排位必須重跑。':target==='games'?'雙控／護送本場未跨重載保存；原席期限內可手動續接，必須全員重新確認角色與操控。':target==='social'?'城市本場即時車況不支援跨重載保存；僅保留既有本瀏覽器原席憑證。':target==='free'||target==='taxi'?'已嘗試保存自由位置與可續行程；請在模式面板確認進度。':'已保存的成績與設定保留；這個玩法未完成的本場不支援精確續接，請在模式面板確認狀態。';
   // Transport closes without sending leave; the server retains its original 15-second deadline.
   if(games)asterGames?.client?.disconnect(false);
   if(social)expeditionSocial?.client?.disconnect(false);
@@ -3873,8 +3960,12 @@ $('btn-reset').addEventListener('click', () => {
  */
 const BACK_LAYERS = ['tut', 'lb-page', 'ach-page', 'season-page', 'duel-pick'] as const;
 function goBack(): boolean {
+  if(!$('street-loading').classList.contains('hidden')){dawnEntryTicket++;$('street-loading').classList.add('hidden');input.release();return true;}
+  if(dawnDebrief.opened||dawnDebrief.loading){dawnDebrief.close();return true;}
+  if(dawnBall?.replaying){dawnBall.stop();return true;}
   if(!expeditionHud.editor.hidden){expeditionHud.editor.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));return true;}
   if(cedarAsterReplay?.opened||cedarAsterReplay?.busy){cedarAsterReplay.stop();return true;}
+  for(const game of[dawnHide,dawnPuzzle,dawnBall])if(game?.opened){game.close();return true;}
   if(cedarOrienteer?.opened){cedarOrienteer.close();return true;}
   if(cedarRides?.opened){cedarRides.close();return true;}
   if(cedarDual?.opened){cedarDual.close();return true;}
@@ -4194,7 +4285,7 @@ function finishDrift(action: 'bank' | 'cancel') {
   $('drift-challenge-result').classList.add('hidden');
 }
 $('btn-drift-challenge').addEventListener('click', async () => {
-  await userStart(); if (!await ensureStreetSystems()) return;
+  if(!await userStart())return false; if (!await ensureStreetSystems()) return;
   abandonTaxi(); sr?.cancel(); stopPolice(); nav = null;
   mode = 'free'; field.hide(); hideMenu(); $('sr-result').classList.add('hidden'); beginFree();
   const duration: DriftDuration = $<HTMLSelectElement>('drift-duration').value === '90' ? 90 : 60;
@@ -4321,7 +4412,7 @@ async function startStreetSeriesNext() {
   const current = () => streetSeriesStartToken === token && state === originState && mode === originMode
     && streetResultOpen() === originResult && (sr?.active ?? null) === originRace && streetSeries.checkpoint?.id === originSeries;
   try {
-    await userStart(); if (!current()) return;
+    if(!await userStart())return false; if (!current()) return;
     if (!await ensureStreetSystems() || !current() || !sr) return;
     const cp = streetSeries.checkpoint, c = sr.challenges.find((q) => q.def.id === streetSeries.nextRouteId);
     if (!cp || !c || baseStreetRule(cp.rules) !== (NO_TRAFFIC ? 'clear' : 'traffic')) { toast('系列路線或規則已變更，請放棄舊系列後重開', 'bad'); return; }
@@ -4356,7 +4447,7 @@ function renderDuelRoutes() {
       const intent = beginCityEntry(b, 'duel-pick', list); if (!intent) return;
       b.disabled = true;
       try {
-      await userStart(); if (!intent.current()) return;
+      if(!await userStart())return false; if (!intent.current()) return;
       if (!await ensureStreetSystems() || !intent.current() || !sr) return;
       const options = currentStreetOptions(), series = $<HTMLInputElement>('duel-series').checked;
       if (series) {
@@ -4380,7 +4471,7 @@ function renderDuelRoutes() {
   updateStreetSeriesUi();
 }
 $('btn-duel').addEventListener('click', async () => {
-  await userStart(); if (!await ensureStreetSystems()) return;
+  if(!await userStart())return false; if (!await ensureStreetSystems()) return;
   if (state === 'free' || state === 'race' || state === 'countdown') pause();
   renderDuelRoutes(); menu.classList.add('hidden'); $('duel-pick').classList.remove('hidden');
 });
@@ -4718,6 +4809,11 @@ function freeAudio(dt: number) {
   sound.ambience({ city: CIRCUIT ? 0 : inTunnel ? 0.3 : 1, rain: inTunnel ? 0 : Math.max(0, (rl - 0.3) / 0.7), wind: inTunnel ? 0 : rl < 0.3 ? rl / 0.3 : 1 - 0.5 * Math.min(1, (rl - 0.3) / 0.7), tunnel: inTunnel ? 1 : 0 });
 }
 function updateFreeHud(dt: number) {
+  if (dawnIsolation.active) {
+    $('speed').textContent = String(Math.round(Math.abs(fcar.v) * 3.6));
+    $('gear').textContent = fcar.v < -.3 ? 'R' : Math.abs(fcar.v) < .3 ? 'N' : 'D';
+    return;
+  }
   if(expeditionOwned()){$('speed').textContent=String(Math.round(Math.abs(fcar.v)*3.6));$('gear').textContent=fcar.v<-.3?'R':Math.abs(fcar.v)<.3?'N':'D';const route=cedarDriving()?.navInfo()??asterGames?.navInfo()??expeditionSocial?.navInfo()??expeditionDuty?.navInfo()??frontierRally?.navInfo();minimap?.draw(fcar.x,fcar.z,fcar.h,{route:route?.path??null,next:route?.next??null,rivals:[],flags:[],friends:expeditionSocial?.radarInfo()??[],tactical:expeditionSocial?.tacticalInfo()??[]});updateNav(dt);return;}
   if (summitCityRace?.active) { $('speed').textContent = String(Math.round(Math.abs(fcar.v) * 3.6)); $('gear').textContent = fcar.v < -.3 ? 'R' : Math.abs(fcar.v) < .3 ? 'N' : String(carGear(Math.abs(fcar.v)).n); const route = summitCityRace.navInfo(); minimap?.draw(fcar.x, fcar.z, fcar.h, { route: route?.path ?? null, next: route?.next ?? null, rivals: [], flags: [] }); updateNav(dt); return; }
   if (typeof summitDuty !== 'undefined' && summitDuty?.active) { $('speed').textContent = String(Math.round(Math.abs(fcar.v) * 3.6)); $('gear').textContent = fcar.v < -.3 ? 'R' : Math.abs(fcar.v) < .3 ? 'N' : 'D'; const route = summitDuty.navInfo(); minimap?.draw(fcar.x, fcar.z, fcar.h, { route: route?.path ?? null, next: route?.next ?? null, rivals: [], flags: [] }); updateNav(dt); return; }
@@ -4896,7 +4992,7 @@ car.placeAt(track, 1);
 showMenu(false);
 // ?phys：汽車物理測試（加速、轉彎半徑、撞牆後能不能脫困），結果寫在標題
 if (new URLSearchParams(location.search).has('phys')) void ensureStreetSystems().then((ready) => { if (!ready) return; mode = 'free'; hideMenu(); beginFree(); document.title = physicsTest(fcar, collider, traffic, breakables); });
-if (new URLSearchParams(location.search).has('passport')) void cityLoad.then(() => openPassport());
+if (new URLSearchParams(location.search).has('passport')) void dawnCityScene.request().then(ready=>{if(ready)void openPassport();});
 
 // ?free：直接進自由駕駛（加 &bot&sim=N 會油門全開直行 N 秒，測碰撞用）
 const FREE = new URLSearchParams(location.search).has('free');
@@ -4967,7 +5063,8 @@ function taxiBot() {
   const want = dist < 7 ? 0 : Math.min(16, 3 + dist * 0.25) * (Math.abs(e) > 0.6 ? 0.5 : 1);
   return { steer: Math.max(-1, Math.min(1, -e * 2.2)), brake: fcar.v > want + 1, throttle: fcar.v < want };
 } // 測街頭飆車：?free&bot&sr=0&sim=N 自動接受第 0 個挑戰，玩家照路線開
-if (BOT && !FREE) void cityLoad.then(() => {
+if (BOT && !FREE) void dawnCityScene.request().then(ready=>{
+  if(!ready)return;
   mode = 'race';
   raceKind = new URLSearchParams(location.search).has('gp') ? 'gp' : 'tt';
   const lapQ = new URLSearchParams(location.search).get('laps'); // 測試：?bot&gp&laps=6
@@ -5033,6 +5130,9 @@ function runSim() {
   } else if (!/^(BOT|GP)/.test(document.title)) document.title = `BOT no lap; s=${car.pos.s.toFixed(0)} v=${car.v.toFixed(1)} hits=${botHits}`;
 }
 renderer.setAnimationLoop(() => {
+  const dawnCpu=expeditionPerformance.meter.phaseCpu;
+  dawnCpu.startFrame(!document.hidden&&!mapOpen&&!holdRender&&['race','free'].includes(state));
+  try {
   if (ctxLostNow) { clock.getDelta(); return; } // 畫面中斷：不推物理、不畫（畫了每格都丟例外），等玩家按重新載入
   const rawDelta = clock.getDelta();
   let dt = Math.min(rawDelta, 0.1);
@@ -5054,7 +5154,7 @@ renderer.setAnimationLoop(() => {
     // 每一幀剛好把物理推進到這一幀的時間：切成 n 小步（每步 ≤ 1/120 秒）。
     // 之前固定 1/120 秒一步、剩下的留到下一幀，幀率不是 60/120 時每幀步數忽多忽少，畫面會一頓一頓。
     const n = Math.max(1, Math.ceil(dt / STEP - 1e-6)), sub = dt / n;
-    for (let k = 0; k < n; k++) { if (state === 'race') step(sub); else if (state === 'free') freeStep(sub); }
+    dawnCpu.measure('physics',()=>{for (let k = 0; k < n; k++) { if (state === 'race') step(sub); else if (state === 'free') freeStep(sub); }});
   } else {
     if (state === 'countdown') updateCountdown(dt);
   }
@@ -5066,10 +5166,11 @@ renderer.setAnimationLoop(() => {
   summitCityRace?.frame(renderNow, rawDelta);
   frontierRally?.frame(renderNow,rawDelta);
   cedarDual?.frame(dt);cedarEscort?.frame(dt);cedarOrienteer?.frame(dt);cedarRides?.frame(dt);
+  dawnHide?.frame(dt);dawnPuzzle?.frame(dt);dawnBall?.frame(dt);observeDawnMastery();
   asterGames?.frame(dt);
   const gpReplayDraw=state!=='replay'||(drawFrame?pulseReplayGate.sample({playing:!replayPaused,cameraMoving:voyagerPhoto.active,transient:weather.rainLevel>0||timeKind==='auto'}):!replayPaused);
   if(state!=='replay')pulseReplayGate.request();
-  if (state === 'replay') {if(gpReplayDraw)replayFrame(dt);} else updateVisuals(dt, visualDt);
+  dawnCpu.measure('presentation',()=>{if (state === 'replay') {if(gpReplayDraw)replayFrame(dt);} else updateVisuals(dt, visualDt);});
   nexusCoop?.frame(renderNow, dt);
   summitDuty?.frame(dt);
   expeditionSocial?.frame(dt);
@@ -5084,12 +5185,12 @@ renderer.setAnimationLoop(() => {
   if (state === 'podium') { podiumFrame(dt); circuitEnv?.crowd.cheer(1); }
   if (visualDt !== null) circuitEnv?.crowd.tick(visualDt, camera.position.x, camera.position.z); // 純畫面隨繪圖上限更新。
   if (state === 'race' && raceKind === 'gp' && !SIM) { radioTick(dt); radio.update(dt); }
-  if (visualDt !== null) cityStream?.tick(visualDt); // 新載入的城市區塊長起來
+  if (visualDt !== null && !dawnIsolation.active) dawnCpu.measure('stream',()=>cityStream?.tick(visualDt)); // 新載入的城市區塊長起來
   // 車庫分頁看得到時才畫 3D 預覽；烤漆照遊戲裡那台
   garage3d?.frame(drawDt, drawFrame && !menu.classList.contains('hidden') && !!document.querySelector('.m-pane.on[data-pane="garage"]'), pendingPaint?.id === preview.id ? previewPaintColor.set(pendingPaint.color) : (playerCars.get(preview.id as VehicleId)?.model.root.userData.paint as THREE.MeshStandardMaterial | undefined)?.color ?? null);
   // FPS 顯示（選單可開）：每 0.5 秒更新一次平均幀率與每幀毫秒數
-  cullAcc += dt;
-  if (cullAcc > 0.4 && cityCull) {
+  if (!dawnIsolation.active) cullAcc += dt;
+  if (!dawnIsolation.active && cullAcc > 0.4 && cityCull) {
     cullAcc = 0;
     cityCull(camera.position.x, camera.position.z, Q.viewDist); // 遠的城市區塊不畫
     if (cityReady) { const v = veh(); cityStream?.update(camera.position.x, camera.position.z, Q.viewDist, mode === 'free' && state === 'free' ? v.h : undefined, mode === 'free' && state === 'free' ? v.v : undefined); }
@@ -5097,10 +5198,10 @@ renderer.setAnimationLoop(() => {
   $('fps').style.display = opts.fps ? '' : 'none';
   if (state === 'race' || state === 'countdown') updateDrsButton();
   if (visualDt !== null) weather.update(visualDt, camera.position);
-  if (cityReady&&!frontierCityReplay?.active&&!cedarAsterReplay?.active) tickCycle(dt);
+  if (cityReady&&!dawnIsolation.active&&!frontierCityReplay?.active&&!cedarAsterReplay?.active) tickCycle(dt);
   // 在隧道裡（頭頂有天花板）：太陽、天空光漸漸調暗，只剩隧道燈
   {
-    const inTun = mode === 'free' && !!surface && fcar.deck?.way.e === 2 && surface.groundY(fcar.x, fcar.z) - fcar.y > CEIL;
+    const inTun = !dawnIsolation.active && mode === 'free' && !!surface && fcar.deck?.way.e === 2 && surface.groundY(fcar.x, fcar.z) - fcar.y > CEIL;
     tunDim += ((inTun ? 1 : 0) - tunDim) * Math.min(1, dt * 3);
     // 隧道西段比全圖那片平的地面還低：在隧道裡就把它收起來（不然從上面蓋住隧道路面）
     // 只在狀態改變時才動（各國賽道 circuitenv 已經把它關掉，不能每格又打開）
@@ -5112,7 +5213,8 @@ renderer.setAnimationLoop(() => {
       tunWas = tunDim > 0.002;
     }
   }
-  tickStats(dt);
+  dawnCpu.measure('hud',()=>tickStats(dt));
+  dawnIsolation.enforce();observeDawnGpConditions();
   const performanceActive=document.hidden?'hidden' as const:mapOpen?'map' as const:!menu.classList.contains('hidden')?'menu' as const:holdRender||state!=='race'&&state!=='free'?'inactive' as const:true;
   if (holdRender || !drawFrame || state==='replay'&&!gpReplayDraw || frontierCityReplay?.active&&!cityReplayDraw&&weather.rainLevel<=0||cedarAsterReplay?.active&&!cedarReplayDraw&&weather.rainLevel<=0) {expeditionPerformance.sample(rawDelta,false,performanceActive,renderer.info);return;}
   voyagerPhoto.frame();
@@ -5121,18 +5223,20 @@ renderer.setAnimationLoop(() => {
   // CPU submission around render(), not asynchronous GPU completion time.
   const renderStarted=performance.now(),infoAutoReset=renderer.info.autoReset;
   renderer.info.autoReset=false;renderer.info.reset();
-  try{if (composer) composer.render(); else renderer.render(scene, camera);}
+  try{dawnCpu.measure('render',()=>{if (composer) composer.render(); else renderer.render(scene, camera);});if(state==='race'||state==='free')dawnStartup.mark('first-drive');}
   finally{renderer.info.autoReset=infoAutoReset;}
+  if (dawnIsolation.active) dawnBall.lobbyFrameDrawn();
   expeditionPerformance.sample(rawDelta,true,performanceActive,renderer.info,{renderCpuMs:performance.now()-renderStarted});
   const measured = renderMeter.sample(performance.now());
   if (opts.fps && measured) $('fps').textContent = `${Math.round(measured.fps)} FPS · ${measured.ms.toFixed(1)} ms · ${LEVEL_NAME[level]}`;
   watchFps();
+  } finally {dawnCpu.finishFrame();}
 });
 
 // 所有同步初始化已完成後才訂閱，避免衝突回呼碰到尚未建立的遊戲狀態。
 const stopForSaveConflict = () => {
   if (getSaveWriterState().phase !== 'blocked') return;
-  cedarDual?.stop();cedarEscort?.stop();cedarOrienteer?.stop();cedarRides?.stop();cedarAsterReplay?.stop();cedarTraining?.cancel();
+  dawnHide?.stop();dawnPuzzle?.stop();dawnBall?.stop();cedarDual?.stop();cedarEscort?.stop();cedarOrienteer?.stop();cedarRides?.stop();cedarAsterReplay?.stop();cedarTraining?.cancel();
   frontierCityReplay?.stop();expeditionSocial?.stop();expeditionDuty?.stop();frontierRally?.leave();frontierTandemPractice?.stop();
   summitDuty?.invalidate();
   gpSettlementJob?.abort(); gpSettlementJob = null;
@@ -5200,9 +5304,25 @@ mountAtlasPlatform({
 });
 mountLanternWeeklyRun(text=>toast(text,'purple'));
 mountAsterRecovery(readAsterRecovery(location.pathname),target=>{
- const id:Record<string,string>={season:'btn-season',weekend:'btn-horizon-weekend',social:'btn-expedition-social',duty:'btn-expedition-duty',rally:'btn-frontier-rally',practice:'btn-frontier-tandem-practice',coop:'btn-nexus-coop','city-race':'btn-summit-city-race',workshop:'btn-nexus-workshop',games:'btn-aster-games'};
+ const id:Record<string,string>={season:'btn-season',weekend:'btn-horizon-weekend',social:'btn-expedition-social',duty:'btn-expedition-duty',rally:'btn-frontier-rally',practice:'btn-frontier-tandem-practice',coop:'btn-nexus-coop','city-race':'btn-summit-city-race',workshop:'btn-nexus-workshop',games:'btn-aster-games','dawn-hide':'btn-dawn-hide','dawn-puzzle':'btn-dawn-puzzle','dawn-ball':'btn-dawn-ball'};
  if(id[target])document.getElementById(id[target])?.click();
  else toast(target==='taxi'?'請按計程車，確認已保存行程後再繼續。':target==='street'?'請按街頭比賽確認站間系列進度；未完本場需重跑。':target==='free'?'請按自由駕駛，從已保存位置繼續。':'請從主選單選擇模式。','');
 });
 
 Object.defineProperties((window as unknown as {__gp:object}).__gp,{cedarDual:{get:()=>cedarDual},cedarEscort:{get:()=>cedarEscort},cedarAsterReplay:{get:()=>cedarAsterReplay},cedarOrienteer:{get:()=>cedarOrienteer},cedarRides:{get:()=>cedarRides}});
+
+// Normal home is usable before a city is requested; eager diagnostics keep their
+// existing complete-scene contract. A cancelled intent never starts a later game.
+const dawnCancel=document.createElement('button');dawnCancel.id='dawn-entry-cancel';dawnCancel.type='button';dawnCancel.className='ghost-btn';dawnCancel.textContent='取消進入，返回選單';dawnCancel.style.minHeight='44px';
+dawnCancel.onclick=()=>{dawnEntryTicket++;input.release();$('street-loading').classList.add('hidden');toast('已取消進入；正在準備的共用場景可供稍後使用。','');};$('street-loading').append(dawnCancel);
+document.addEventListener('click',event=>{const target=event.target;if(dawnCityScene.loading&&target instanceof Element&&target.closest('button')&&!target.closest('#street-loading'))dawnEntryTicket++;},true);
+addEventListener('pagehide',()=>{dawnEntryTicket++;},{once:true});
+Object.defineProperties((window as unknown as {__gp:object}).__gp,{dawnStartup:{value:dawnStartup},dawnScene:{value:dawnCityScene}});
+if(DAWN_EAGER_SCENE)void dawnCityScene.request();else{cityReady=true;holdRender=false;dawnHomeInteractive=true;$('load-bar').parentElement!.style.display='none';showMenu(false);bootDone();dawnStartup.mark('home-interactive');}
+
+Object.defineProperties((window as unknown as {__gp:object}).__gp,{dawnHide:{get:()=>dawnHide},dawnPuzzle:{get:()=>dawnPuzzle},dawnBall:{get:()=>dawnBall},dawnIsolation:{value:dawnIsolation},dawnMastery:{value:dawnMastery},dawnMasteryUi:{value:dawnMasteryUi}});
+
+Object.defineProperties((window as unknown as {__gp:object}).__gp,{dawnDebrief:{value:dawnDebrief},dawnLatestGpReport:{get:()=>dawnLatestGpReport}});
+
+const removeDawnTaskProbe=setDawnTaskProbe((kind,work)=>expeditionPerformance.meter.phaseCpu.measureTask(kind,!document.hidden&&(!mapOpen&&!holdRender&&menu.classList.contains('hidden')&&['race','free'].includes(state)),work));
+addEventListener('pagehide',removeDawnTaskProbe,{once:true});

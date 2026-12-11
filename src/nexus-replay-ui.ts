@@ -113,5 +113,5 @@ export function mountMultiplayerReplay(getClient:()=>MultiplayerClient|null){
     }catch(e){closeView();throw e;}
   }
   getClient()?.subscribe(sync);panel.addEventListener('toggle',()=>{if(panel.open)void refresh();});sync();void refresh();
-  return{get diagnostics(){return viewer?.diagnostics??null;},get current(){return current;},get active(){return!!viewer;},get ready(){return viewer?.ready??false;},get at(){return viewer?.at??0;},seek(at:number){viewer?.seek(at);},play:openReplay};
+  return{get diagnostics(){return viewer?.diagnostics??null;},get current(){return current;},get active(){return!!viewer;},get ready(){return viewer?.ready??false;},get at(){return viewer?.at??0;},seek(at:number){viewer?.seek(at);},play:openReplay,async select(value:unknown){const replay=parseMultiplayerReplay(value);if(!replay||working||['racing','countdown'].includes(getClient()?.room?.phase??''))return false;setCurrent(replay);status.textContent='已從賽後中心載入；尚未播放或保存，檔案含車手暱稱。';panel.scrollIntoView({block:'start'});playButton.focus();return true;}};
 }

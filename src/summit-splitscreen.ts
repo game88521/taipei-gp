@@ -169,6 +169,7 @@ function updateHud(now: number) {
 }
 function frame(now: number) {
   if (disposed) return;
+  const phaseCpu=expeditionPerformance.meter.phaseCpu;phaseCpu.startFrame(!document.hidden&&menu.hidden&&!loading&&!!race);
   const rawDelta=(now-last)/1000,dt=Math.min(.1,Math.max(0,rawDelta));last=now;presentation.callback(dt);
   let drawn=false,renderCpuMs: number | undefined;
   if (!document.hidden && race) {
@@ -177,21 +178,22 @@ function frame(now: number) {
     if (sample.missing && race.phase!=='paused'&&race.phase!=='results') pause('手把已斷線，接回原裝置後可繼續。');
     if (menu.hidden && sample.ready.every(Boolean)) {
       accumulator=Math.min(.1,accumulator+dt);
-      while(accumulator>=SPLIT_STEP){race.step(sample.controls);accumulator-=SPLIT_STEP;presentation.work.physicsSteps++;}
+      while(accumulator>=SPLIT_STEP){phaseCpu.measure('physics',()=>race!.step(sample.controls));accumulator-=SPLIT_STEP;presentation.work.physicsSteps++;}
     } else accumulator=0;
     if (menu.hidden && sample.ready.some(r=>!r)) $('split-p1').textContent='請先放開手把按鈕與搖桿，準備起跑。';
     if(menu.hidden){
-      if(performanceScale===null && presentation.resolution.sample(rawDelta,!loading))applyResolution();
+      if(performanceScale===null && presentation.resolution.sample(rawDelta,!loading,Number(frameLimit.value)))applyResolution();
       const drawDelta=presentation.drawDelta(now,Number(frameLimit.value));
       if(drawDelta!==null&&renderer){
         const started=performance.now(),autoReset=renderer.info.autoReset;renderer.info.autoReset=false;renderer.info.reset();
-        try{drawn=draw(drawDelta);}finally{renderer.info.autoReset=autoReset;renderCpuMs=performance.now()-started;}
+        try{drawn=phaseCpu.measure('render',()=>draw(drawDelta));}finally{renderer.info.autoReset=autoReset;renderCpuMs=performance.now()-started;}
       }
-      if(sample.ready.every(Boolean))updateHud(now);
+      if(sample.ready.every(Boolean))phaseCpu.measure('hud',()=>updateHud(now));
     }
     finish();
   }
   if(renderer)expeditionPerformance.sample(rawDelta,drawn,document.hidden?'hidden':!menu.hidden?'menu':loading||!race?'inactive':true,renderer.info,{renderCpuMs});
+  phaseCpu.finishFrame();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

@@ -1,0 +1,13 @@
+{
+  "date": "2026-12-09",
+  "baseline": "355af365ca2ebfa952df4cabd1a74ea5d4416997",
+  "algorithm": "sha256",
+  "files": {
+    "server/dawn-recovery-verification.mjs": "9619b5726ddaa4fa7e90599d4781ae7fdb83e886895ffe56639f9d9e9a7742ee",
+    "server/dawn-recovery-probe.mjs": "fe73ac37339d3034b0aebcefc4d231aa078f9b05a9500a65933b674505743bf9",
+    "postman/dawn/verify-private-test-redis.mjs": "beebc35317b19edbefd2c0222044d21c88f8d07b8cd5ce47f063fd3efacd9049",
+    "tools/dev-tests/dawn-recovery-engine.mjs": "9f16176b86235a0e54ea76463aa9d0f293ea81f16afce3a72ed74a57f176c94e",
+    "tools/dev-tests/dawn-recovery-redis-node.mjs": "6405b2e5de2c679bae6633474937953dbfbe87439baf0edb2ea4ef297c235049",
+    "tools/dev-tests/dawn-recovery-guards-node.mjs": "8042690fb6300ba0d56b2c99096c02550cb2786d2fb9eb0bdc265ad5cd328785"
+  }
+}

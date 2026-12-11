@@ -123,7 +123,56 @@ assumptions:
       tools/dev-tests/cedar-recovery-simulation-1796371118381/report.json;
       tools/dev-tests/cedar-recovery-simulation-1796371270603/report.json
     updated_at: "2026-12-04"
+  - id: dawn-local-real-redis-lua-execution
+    status: supported
+    claim: >-
+      The unchanged Aster and Cedar Lua executes on the tested local real Redis
+      8.12.2 Windows Cygwin build, including TIME, KEEPTTL, PTTL, two-key EVAL,
+      lease fencing, committed-response timeouts and AOF restart persistence.
+    reason: >-
+      A separate Dawn suite forwards raw command arrays through a loopback REST
+      bridge to a real redis-server over RESP. The bridge does not implement Lua
+      or a JavaScript state machine. Three actual caller processes and two actual
+      Redis AOF restarts exercise owner handoff and started-ticket rejection.
+    verification: >-
+      On 2026-12-09, dawn-recovery-redis-node.mjs passed 6 main cases, containing
+      8 common Lua scenarios, over 151 loopback HTTP requests. The source and
+      lease files match the original baseline bytes. The real Redis build is a
+      community Windows port with an upstream GitHub asset SHA256, not a managed
+      provider certification. The earlier Cedar Postman simulation remains a
+      JavaScript model; no new Postman CLI simulation run is claimed.
+    source: >-
+      DAWN_RECOVERY.md; tools/dev-tests/dawn-recovery-redis-node.mjs;
+      tools/dev-tests/dawn-recovery-engine.mjs;
+      tools/dev-tests/dawn-recovery-evidence-1796784644570-cbdc3086/report.json;
+      server/cedar-checkpoint-recovery.mjs
+    updated_at: "2026-12-09"
+  - id: dawn-managed-provider-and-render-remain-unverified
+    status: unknown
+    claim: >-
+      The existing managed Redis REST account and Render service are privately
+      paired, execute these Lua contracts and run persistent Cedar continuation.
+    reason: >-
+      Local Redis execution cannot establish managed-provider command support,
+      routing, eviction policy, account configuration or deployed environment.
+      No authorized authenticated management connection was available here.
+    verification: >-
+      On 2026-12-09, no dotenv, real token or production Redis was read or used.
+      Added an offline boolean configuration checker and an explicit private
+      nonproduction verification runner, but did not run it against a provider.
+      The untouched original Cedar index suite returned 13 PASS and 1 city-WS
+      timeout while index was under concurrent development; root must rerun on
+      frozen server sources before drawing a product conclusion.
+    source: >-
+      postman/dawn/README.md; postman/dawn/verify-private-test-redis.mjs;
+      server/dawn-recovery-verification.mjs;
+      tools/dev-tests/cedar-recovery-1796784749808.json; DAWN_RECOVERY.md
+    updated_at: "2026-12-09"
 fingerprints:
+  - id: dawn-local-real-redis-20261209
+    date: "2026-12-09"
+    commit: "Baseline 355af365ca2ebfa952df4cabd1a74ea5d4416997; isolated Dawn work copy."
+    cli: "Node.js v24.18.0; real Redis 8.12.2 Windows Cygwin; no new Postman CLI run."
   - id: cedar-local-20261204
     date: "2026-12-04"
     commit: >-

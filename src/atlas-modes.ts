@@ -58,6 +58,9 @@ export const ATLAS_MODES: readonly AtlasMode[] = [
   {id:'cedar-escort',name:'NPC 護送攻防戰',group:'online',players:'4真人，2對2＋獨立NPC',devices:'鍵盤／觸控／手把',duration:'兩回合各3分鐘',target:'btn-cedar-escort',cityOnly:true,keywords:'護送 攔截 攻守 兩回合 交換 出生保護'},
   {id:'cedar-orienteer',name:'團隊分工積分定向',group:'coop',players:'2～4真人，共享站點與團隊成績',devices:'鍵盤／觸控／手把',duration:'5分鐘',target:'btn-cedar-orienteer',cityOnly:true,keywords:'合作 定向 預約 分工 共享 唯一計分 全員返家'},
   {id:'cedar-rides',name:'城市動態共乘／合作派遣',group:'coop',players:'1人單人或2～4真人合作（分開成績）',devices:'鍵盤／觸控／手把',duration:'最多6分鐘',target:'btn-cedar-rides',cityOnly:true,keywords:'單人 合作 共乘 派車 途中接單 多組乘客 座位 繞路 轉單'},
+  {id:'dawn-hide',name:'城市捉迷藏',group:'online',players:'2真人，兩回合交換搜尋與躲藏',playerCounts:[2],devices:'鍵盤／觸控／手把',duration:'整場最多3分鐘',target:'btn-dawn-hide',cityOnly:true,keywords:'躲藏 搜尋 線索 隱藏資訊 換邊'},
+  {id:'dawn-puzzle',name:'合作機關道路解謎',group:'coop',players:'2真人，同時感應與換手',playerCounts:[2],devices:'鍵盤／觸控／手把',duration:'3短關，最多8分鐘',target:'btn-dawn-puzzle',cityOnly:true,keywords:'解謎 壓板 閘門 同時 合作 重置'},
+  {id:'dawn-ball',name:'封閉場地車球',group:'online',players:'2或4真人，1對1／2對2',playerCounts:[2,4],devices:'鍵盤／觸控／手把',duration:'3分鐘',target:'btn-dawn-ball',cityOnly:true,keywords:'推球 傳球 守門 進球 對稱 球場'},
 ];
 export interface AtlasModePreferences { v:1; favorites:string[]; recent:string[] }
 const ids = new Set(ATLAS_MODES.map(m=>m.id));
@@ -71,6 +74,7 @@ export function parseModePreferences(v:unknown):AtlasModePreferences|null {
 export interface AtlasModePlanning { players:number|null; minutes:number|null; includeMixed?:boolean }
 const single=new Set(['free','taxi','street','gp','weekend','tt','season','drift','city-challenges','passport','school','workshop','duty','tandem-practice','rally','daily','story','hunt-solo','branch-story']);
 export function atlasPlayerRange(mode:AtlasMode):readonly[number,number] {
+  if(['dawn-hide','dawn-puzzle'].includes(mode.id))return[2,2];
   if(mode.id==='cedar-dual')return[1,1];
   if(mode.id==='cedar-escort')return[4,4];
   if(mode.id==='cedar-rides')return[1,4];
@@ -84,6 +88,8 @@ export function atlasPlayerRange(mode:AtlasMode):readonly[number,number] {
 }
 /** A planning aid, not a measured completion-time promise. Unknown rules remain unranked. */
 export function atlasPlanningMinutes(mode:AtlasMode,players:number|null):number|null {
+  if(['dawn-hide','dawn-ball'].includes(mode.id))return 5;
+  if(mode.id==='dawn-puzzle')return 10;
   if(['free','tt','passport'].includes(mode.id))return 5; // Player may stop at any time.
   if(['drift','school','tandem-practice'].includes(mode.id))return 5;
   if(['chase','crown','tandem','ctf','control','ctf-practice','ctf-offline'].includes(mode.id))return 5;

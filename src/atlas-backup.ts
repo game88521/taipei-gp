@@ -43,6 +43,8 @@ export const ATLAS_BACKUP_SLOTS:readonly [string,string,number][]=[
   ['taipei-gp-orbit-orienteer-solo-results-v1','單人定向賽摘要',100000],
   ['taipei-gp-pulse-readability-v1','夜間道路易讀',4096],
   ['taipei-gp-pulse-survival-results-v1','時間補給生存紀錄',100000],
+  ['taipei-gp-dawn-gp-reports-v1','跨場GP賽後報告',1_200_000],
+  ['taipei-gp-dawn-mastery-v1','合作角色專精與釘選課題',48_000],
 ];
 export interface AtlasBackup {type:'taipei-gp-full-backup';v:1;at:string;build:string;slots:{key:string;raw:string|null}[];replays:unknown[]}
 export interface AtlasStorage {getItem(k:string):string|null;setItem(k:string,v:string):void;removeItem(k:string):void}

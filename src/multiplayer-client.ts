@@ -1,3 +1,4 @@
+import {dawnTask} from './dawn-task-probe';
 import {
   PROTOCOL_VERSION, PHYSICS_VERSION, validSeries, validSeriesTracks,
   type ClientMessage, type ServerMessage, type RoomSnapshot,
@@ -499,7 +500,7 @@ export class MultiplayerClient {
 
   private receive(data: unknown) {
     if (typeof data !== 'string' || data.length > 131072) throw new Error('伺服器回傳的訊息格式不正確。');
-    const raw: unknown = JSON.parse(data);
+    const raw: unknown = dawnTask('network',()=>JSON.parse(data));
     if (!object(raw) || typeof raw.type !== 'string') throw new Error('伺服器回傳的訊息格式不正確。');
     if(this.checkpoints.receive(raw))return;
     const message = raw as unknown as ServerMessage;

@@ -1,3 +1,5 @@
+import {dawnSendRaw} from './dawn-send.mjs';
+import {dawnStep,dawnRooms,dawnDrained} from './dawn-runtime-budget.mjs';
 import {receivePulseTeamSignal} from './pulse-team-service.mjs';
 import {PULSE_TEAM_VERSION} from '../shared/pulse-team-signals.ts';
 // Rex <game88521@gmail.com>. Authoritative mission/photograph objectives over real FreeCar and the real city graph.
@@ -12,7 +14,7 @@ const tokenEqual=(a,b)=>typeof a==='string'&&typeof b==='string'&&/^[a-f0-9]{64}
 const err=(code,message)=>Object.assign(Error(message),{code});
 export class MeridianCityService extends SummitCityRaceService {
  constructor(options={}){super({...options,maxRooms:options.maxRooms??2,maxClients:options.maxClients??12});this.models=options.models??physics;this.closed=false;this.creating=null;}
- send(c,m,prepared){try{if(c.ws.readyState!==1)return false;const raw=prepared?.raw??JSON.stringify(m);if(c.ws.bufferedAmount+(prepared?.bytes??Buffer.byteLength(raw))>512*1024){c.ws.close(1013,'城市任務連線過慢');return false;}c.ws.send(raw);return true;}catch{c.ws.terminate?.();return false;}}
+ send(c,m,prepared){return dawnSendRaw(c.ws,prepared??JSON.stringify(m),512*1024,'城市任務連線過慢',this.dawnNetwork);}
  accept(ws){if(this.closed||this.clients.size>=this.maxClients){ws.close(1013,'城市任務連線已滿');return null;}const c={ws,room:null,player:null,window:this.now(),count:0,lastSeen:this.now(),alive:true};this.clients.add(c);this.send(c,{type:'hello',v:MERIDIAN_CITY_VERSION,resumeGraceMs:15000,capabilities:{teamSignalVersion:PULSE_TEAM_VERSION}});ws.on('pong',()=>c.alive=true);ws.on('message',bytes=>{if(this.closed||!this.clients.has(c))return;const now=this.now();if(now-c.window>=1000){c.window=now;c.count=0;}if(++c.count>90||bytes.length>18000){ws.close(1008,'城市任務指令超限');return;}try{const m=JSON.parse(String(bytes));if(!obj(m)||typeof m.type!=='string')throw Error('指令格式無效');c.lastSeen=now;this.receive(c,m,now);}catch(e){this.send(c,{type:'error',message:String(e.message).slice(0,180),code:e.code??'COMMAND_REJECTED'});}});ws.on('close',()=>this.drop(c));ws.on('error',()=>this.drop(c));return c;}
  place(r,p){if(!Object.hasOwn(r,'mode')){if(!this.creating)throw Error('任務設定尚未建立');Object.assign(r,this.creating);r.mission=null;r.capture=null;}super.place(r,p);p.needsConfirm=false;p.held=false;p.actionSeq=0;p.actionAt=0;}
  snapshot(r,now=this.now()){const base=super.snapshot(r,now);return{...base,missionVersion:MERIDIAN_CITY_VERSION,mode:r.mode,storyCode:r.storyCode,includeOptional:r.includeOptional,mission:r.mission?.snapshot()??null,players:base.players.sort((a,b)=>a.slot-b.slot).map(p=>({...p,needsConfirm:!!r.players.get(p.id).needsConfirm}))};}
@@ -65,7 +67,7 @@ export class MeridianCityService extends SummitCityRaceService {
  }
  finish(r,now){if(r.phase==='results')return;r.phase='results';for(const p of r.players.values()){p.held=false;p.input=idle();p.queue=[];p.car.vx=p.car.vz=p.car.w=0;if(r.mission.success){p.finishMs=Math.max(.001,r.mission.elapsed*1000);p.completedLaps=1;p.lapTimes=[p.finishMs];}else p.dnf=r.mission.reason;}this.broadcast(r,now);}
  tick(now=this.now()){
-  if(this.closed)return;for(const r of this.rooms.values()){
+  if(this.closed)return;for(const r of dawnRooms(this)){
    let changed=false;for(const p of [...r.players.values()])if(!p.client&&p.disconnectedAt&&now-p.disconnectedAt>=15000){r.players.delete(p.id);p.token='';changed=true;}
    if(!r.players.size){this.rooms.delete(r.code);continue;}if(changed){r.revision++;for(const p of r.players.values()){p.input=idle();p.queue=[];p.held=false;p.actionSeq=0;p.motionRevision++;if(r.phase==='lobby'||r.phase==='countdown')p.ready=false;}}
    if(!r.players.get(r.hostId)?.client)r.hostId=[...r.players.values()].find(p=>p.client)?.id??r.players.keys().next().value;
@@ -73,8 +75,8 @@ export class MeridianCityService extends SummitCityRaceService {
    if(r.phase==='countdown'&&now>=r.startAt){r.phase='racing';r.simAt=r.startAt;this.broadcast(r,now);}
    if(r.phase==='racing'){
     if(!enough)r.mission.fail('隊伍人數不足，未產生成績');else if(now-r.simAt>1000)r.mission.fail('伺服器模擬中斷，本場取消');
-    else{let steps=0;while(!r.mission.done&&steps++<12&&r.simAt+1000/60<=Math.min(now,r.deadlineAt)+.0001){r.simAt+=1000/60;this.simulate(r,r.simAt);}}
-    if(now>=r.deadlineAt&&!r.mission.done)r.mission.fail('任務時間已到');if(r.mission.done)this.finish(r,now);
+    else{let steps=0;while(!r.mission.done&&steps++<12&&r.simAt+1000/60<=Math.min(now,r.deadlineAt)+.0001){if(!dawnStep(this,()=>{r.simAt+=1000/60;this.simulate(r,r.simAt);}))break;}}
+    if(now>=r.deadlineAt&&!r.mission.done&&dawnDrained(this,r,r.deadlineAt))r.mission.fail('任務時間已到');if(r.mission.done)this.finish(r,now);
    }
    if(now-r.lastBroadcast>=50||changed)this.broadcast(r,now,true);
    if(now-r.updatedAt>35*60000){for(const p of r.players.values())if(p.client){p.client.room=p.client.player=null;this.send(p.client,{type:'expired',message:'城市任務房已到期'});}this.rooms.delete(r.code);}

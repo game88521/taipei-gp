@@ -1,3 +1,4 @@
+import {dawnTask} from './dawn-task-probe.ts';
 /** Rex <game88521@gmail.com>. Manual bounded resume; owns no car, scores or rendering loop. */
 import {CEDAR_RIDES_VERSION as V,CEDAR_RIDES_REPLAY_VERSION as RV,parseCedarRidesRoom,parseCedarRidesReplay,cedarRidesCode,type CedarRidesRoom,type CedarRidesReplay} from '../shared/cedar-rides-wire.ts';
 import {cedarObject,cedarExact,parseCedarControl,cedarIdle} from '../shared/cedar-city-games.ts';
@@ -79,7 +80,7 @@ export class CedarRidesClient{
  }
  private requestPart(){const job=this.replayJob,r=this.room,p=this.self;if(!job||!r||!p)return;try{this.send({type:'replay',v:V,code:r.code,runId:r.runId,revision:r.revision,epoch:p.epoch,offset:job.offset});job.timer=setTimeout(()=>this.cancelReplay('下載逾時'),3000);}catch{this.cancelReplay('下載連線已關閉');}}
  private receivePart(raw:Record<string,unknown>){const job=this.replayJob;if(!job)return;if(!cedarExact(raw,'type,v,runId,offset,total,data')||raw.v!==RV||raw.runId!==job.runId||raw.offset!==job.offset||!Number.isSafeInteger(raw.total)||Number(raw.total)<1||Number(raw.total)>2200000||job.total!==null&&raw.total!==job.total||typeof raw.data!=='string'||raw.data.length<1||raw.data.length>16000||job.offset+raw.data.length>Number(raw.total)){this.cancelReplay('記錄分塊無效');return;}clearTimeout(job.timer);job.total=Number(raw.total);job.parts.push(raw.data);job.offset+=raw.data.length;
-  if(job.offset===job.total){let value:CedarRidesReplay|null=null;try{value=parseCedarRidesReplay(JSON.parse(job.parts.join('')));}catch{/* Strict format failure below. */}if(!value){this.cancelReplay('記錄格式無效');return;}this.replayJob=null;this.replay=value;job.resolve(value);this.emit();}else job.pace=setTimeout(()=>this.requestPart(),25);
+  if(job.offset===job.total){let value:CedarRidesReplay|null=null;try{value=parseCedarRidesReplay(dawnTask('network',()=>JSON.parse(job.parts.join(''))));}catch{/* Strict format failure below. */}if(!value){this.cancelReplay('記錄格式無效');return;}this.replayJob=null;this.replay=value;job.resolve(value);this.emit();}else job.pace=setTimeout(()=>this.requestPart(),25);
  }
  cancelReplay(message='已取消下載'){const job=this.replayJob;if(!job)return;this.replayJob=null;clearTimeout(job.timer);clearTimeout(job.pace);job.reject(Error(message));this.emit();}
  disconnect(clear=true){this.generation++;const ws=this.ws;this.ws=null;this.status='closed';this.clearPending(Error('連線已取消'));this.cancelReplay();this.clock.reset();this.epoch=-1;this.seq=0;try{ws?.close();}catch{}if(clear){this.offer=null;this.transfers=[];this.room=null;this.selfId='';this.token='';this.seat=null;this.replay=null;this.saveSeat();}else this.boundSeat();}
